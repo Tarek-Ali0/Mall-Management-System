@@ -12,12 +12,15 @@ import {
   KeyRound,
   CheckCircle2,
   RefreshCw,
+  LayoutDashboard,
+  Building2,
 } from "lucide-react";
 import { supabase } from "../../lib/supabaseClient";
 import { mapUnitFromDb, mapInvoiceFromDb, mapTicketFromDb, mapInvoiceToDb } from "../../lib/mmsData";
 import BrandLogoBlock from "../../components/mms/BrandLogoBlock";
 
 const PORTAL_SESSION_KEY = "mms_portal_unit_id";
+const PORTAL_TAB_KEY = "mms_portal_active_tab";
 
 export default function PortalPage() {
   const [unitIdInput, setUnitIdInput] = useState("");
@@ -27,6 +30,7 @@ export default function PortalPage() {
   const [sessionReady, setSessionReady] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [approvingTicketId, setApprovingTicketId] = useState("");
+  const [activeTab, setActiveTab] = useState("overview");
 
   const [activeUnit, setActiveUnit] = useState(null);
   const [unitInvoices, setUnitInvoices] = useState([]);
@@ -79,6 +83,15 @@ export default function PortalPage() {
         return;
       }
 
+      const savedTab = localStorage.getItem(PORTAL_TAB_KEY);
+      if (
+        savedTab &&
+        ["overview", "tickets", "invoices", "announcements"].includes(savedTab) &&
+        isMounted
+      ) {
+        setActiveTab(savedTab);
+      }
+
       const savedUnitId = localStorage.getItem(PORTAL_SESSION_KEY);
       if (!savedUnitId) {
         if (isMounted) setSessionReady(true);
@@ -99,6 +112,19 @@ export default function PortalPage() {
       isMounted = false;
     };
   }, [fetchUnitPortalData]);
+
+  const handleSelectTab = useCallback(
+    async (tabName) => {
+      setActiveTab(tabName);
+      if (typeof window !== "undefined") {
+        localStorage.setItem(PORTAL_TAB_KEY, tabName);
+      }
+      if (activeUnit?.id) {
+        await fetchUnitPortalData(activeUnit.id);
+      }
+    },
+    [activeUnit?.id, fetchUnitPortalData]
+  );
 
   const handleRefreshPortal = async () => {
     if (!activeUnit?.id) return;
@@ -356,229 +382,310 @@ export default function PortalPage() {
     );
   }
 
+  const renderInvoicesCard = () => (
+    <div className="bg-[#0B192C] border border-slate-800 rounded-2xl p-5 sm:p-6 space-y-4">
+      <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+        <h3 className="font-bold text-white text-base flex items-center gap-2">
+          <Receipt className="w-4 h-4 text-[#00D8F6]" /> المطالبات والفواتير
+        </h3>
+      </div>
+
+      <div className="space-y-3">
+        {unitInvoices.length === 0 ? (
+          <p className="text-xs text-slate-500">لا توجد مطالبات حالية.</p>
+        ) : (
+          unitInvoices.map((inv) => {
+            const total = Number(inv.amount) || 0;
+            const paid =
+              inv.paidAmount !== undefined && inv.paidAmount !== null
+                ? Number(inv.paidAmount) || 0
+                : inv.status === "مدفوع"
+                  ? total
+                  : 0;
+            const remaining = Math.max(0, total - paid);
+            const label =
+              total > 0 && remaining === 0
+                ? "مدفوع"
+                : paid > 0
+                  ? "سداد جزئي"
+                  : inv.status || "قيد الانتظار";
+
+            return (
+              <div
+                key={inv.id}
+                className="bg-[#070F1B] p-4 rounded-xl border border-slate-800 flex flex-wrap justify-between gap-3 text-xs"
+              >
+                <div>
+                  <p className="font-bold text-slate-200 text-sm">{inv.type}</p>
+                  <p className="text-[11px] text-slate-400 mt-0.5">الاستحقاق: {inv.dueDate}</p>
+                  {paid > 0 && remaining > 0 && (
+                    <p className="text-[11px] text-emerald-400 mt-1">
+                      مسدد: {paid.toLocaleString()} ج.م • متبقي: {remaining.toLocaleString()} ج.م
+                    </p>
+                  )}
+                </div>
+                <div className="text-left">
+                  <p className="font-bold text-white text-sm">{total.toLocaleString()} ج.م</p>
+                  <span
+                    className={`text-[11px] font-semibold ${
+                      label === "مدفوع"
+                        ? "text-emerald-400"
+                        : label === "سداد جزئي"
+                          ? "text-sky-300"
+                          : "text-amber-400"
+                    }`}
+                  >
+                    {label}
+                  </span>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
+
+  const renderTicketsCard = () => (
+    <div className="bg-[#0B192C] border border-slate-800 rounded-2xl p-5 sm:p-6 space-y-4">
+      <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+        <h3 className="font-bold text-white text-base flex items-center gap-2">
+          <Wrench className="w-4 h-4 text-amber-400" /> بلاغات الصيانة
+        </h3>
+        <button
+          type="button"
+          onClick={() => setShowAddTicketModal(true)}
+          className="bg-[#00D8F6] text-slate-950 font-bold px-3 py-1.5 rounded-lg text-xs flex items-center gap-1"
+        >
+          <Plus className="w-3.5 h-3.5" /> تقديم بلاغ
+        </button>
+      </div>
+
+      <div className="space-y-3">
+        {unitTickets.length === 0 ? (
+          <p className="text-xs text-slate-500">لا توجد بلاغات صيانة.</p>
+        ) : (
+          unitTickets.map((tck) => {
+            const isExternal = tck.billingType === "خارج العقد";
+            const isInside = tck.billingType === "داخل العقد";
+            const needsClientApproval =
+              isExternal && tck.approvalStatus === "بانتظار موافقة العميل";
+            const feeAmount = Number(tck.serviceFee) || 0;
+
+            return (
+              <div
+                key={tck.id}
+                className="bg-[#070F1B] p-4 rounded-xl border border-slate-800 text-xs space-y-3"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <p className="font-bold text-slate-200 text-sm">{tck.title}</p>
+                  {tck.billingType && tck.billingType !== "غير محدد" && (
+                    <span
+                      className={`px-2.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${
+                        isExternal
+                          ? "bg-amber-500/15 text-amber-300 border border-amber-500/30"
+                          : "bg-sky-500/15 text-sky-300 border border-sky-500/30"
+                      }`}
+                    >
+                      {tck.billingType}
+                    </span>
+                  )}
+                </div>
+
+                <p className="text-[11px] text-slate-400">
+                  التصنيف: {tck.category} • الحالة: {tck.status}
+                </p>
+
+                {isExternal && feeAmount > 0 && (
+                  <div className="bg-[#0B192C] border border-amber-500/30 rounded-xl p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-slate-300">القيمة المقدرة للصيانة (خارج العقد):</span>
+                      <span className="font-black text-amber-300">
+                        {feeAmount.toLocaleString()} ج.م
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-400">
+                      حالة الاعتماد: {tck.approvalStatus || "بانتظار موافقة العميل"}
+                    </p>
+
+                    {needsClientApproval ? (
+                      <button
+                        type="button"
+                        disabled={approvingTicketId === tck.id}
+                        onClick={() => handleApproveExternalMaintenance(tck)}
+                        className="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold py-2.5 px-3.5 rounded-lg text-xs flex items-center justify-center gap-1.5 transition disabled:opacity-60"
+                      >
+                        <CheckCircle2 className="w-4 h-4" />
+                        {approvingTicketId === tck.id
+                          ? "جاري تسجيل الموافقة وإصدار المطالبة..."
+                          : `الموافقة على قيمة الصيانة وإصدار المطالبة (${feeAmount.toLocaleString()} ج.م)`}
+                      </button>
+                    ) : (
+                      <p className="text-[11px] text-emerald-400 font-semibold flex items-center gap-1.5">
+                        <CheckCircle2 className="w-3.5 h-3.5" /> تم اعتماد التكلفة وإصدار المطالبة بنجاح
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {isInside && (
+                  <p className="text-[11px] text-sky-300 bg-[#0B192C] p-3 rounded-lg border border-sky-500/20">
+                    صيانة داخل العقد — تتحملها شركة التشغيل (لا تتطلب موافقة مالية من العميل).
+                  </p>
+                )}
+              </div>
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
+
+  const renderAnnouncementsCard = () => (
+    <div className="bg-[#0B192C] border border-slate-800 rounded-2xl p-5 sm:p-6 space-y-4">
+      <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+        <h3 className="font-bold text-white text-base flex items-center gap-2">
+          <BellRing className="w-4 h-4 text-rose-400" /> الإعلانات والتنبيهات
+        </h3>
+      </div>
+
+      <div className="space-y-3">
+        {announcements.length === 0 ? (
+          <p className="text-xs text-slate-500">لا توجد تنبيهات عامة.</p>
+        ) : (
+          announcements.map((anc) => (
+            <div
+              key={anc.id}
+              className="bg-[#070F1B] p-4 rounded-xl border border-slate-800 text-xs space-y-1.5"
+            >
+              <p className="font-bold text-[#00D8F6] text-sm">{anc.title}</p>
+              <p className="text-slate-300 text-xs leading-relaxed">{anc.content}</p>
+            </div>
+          ))
+        )}
+      </div>
+    </div>
+  );
+
   return (
     <div
       dir="rtl"
-      className="min-h-screen bg-[#070F1B] text-slate-100 p-4 sm:p-6 lg:p-8 font-sans space-y-6"
+      className="min-h-screen bg-[#070F1B] text-slate-100 text-right flex flex-col md:flex-row font-sans"
     >
-      <header className="bg-[#0B192C] border border-slate-800 rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
+      <aside className="w-full md:w-72 bg-[#0B192C] border-b md:border-b-0 md:border-l border-slate-800 flex flex-col justify-between shrink-0">
         <div>
-          <span className="text-xs text-[#00D8F6] font-bold">بوابة الخدمات</span>
-          <h1 className="text-xl font-black text-white">
-            مرحباً بك، {activeUnit.tenant} (الوحدة {activeUnit.id})
-          </h1>
-          <p className="text-xs text-slate-400">
-            الدور: {activeUnit.floor} • المساحة: {activeUnit.area || "غير محددة"}
-          </p>
+          <div className="p-5 border-b border-slate-800/80 bg-gradient-to-r from-[#0B192C] to-[#1E3E62]/30">
+            <BrandLogoBlock compact />
+            <div className="mt-4 pt-3 border-t border-slate-800/60 space-y-1 text-xs">
+              <p className="font-bold text-white flex items-center gap-1.5">
+                <Building2 className="w-3.5 h-3.5 text-[#00D8F6]" />
+                الوحدة {activeUnit.id}
+              </p>
+              <p className="text-[11px] text-slate-400 truncate">{activeUnit.tenant}</p>
+            </div>
+          </div>
+
+          <nav className="p-4 space-y-1.5">
+            <PortalNavItem
+              icon={<LayoutDashboard className="w-4 h-4" />}
+              label="نظرة عامة"
+              active={activeTab === "overview"}
+              onClick={() => handleSelectTab("overview")}
+            />
+            <PortalNavItem
+              icon={<Wrench className="w-4 h-4" />}
+              label="بلاغات الصيانة"
+              active={activeTab === "tickets"}
+              onClick={() => handleSelectTab("tickets")}
+              badge={unitTickets.length}
+              badgeColor="bg-amber-500/20 text-amber-400 border-amber-500/30"
+            />
+            <PortalNavItem
+              icon={<Receipt className="w-4 h-4" />}
+              label="المطالبات والفواتير"
+              active={activeTab === "invoices"}
+              onClick={() => handleSelectTab("invoices")}
+              badge={unitInvoices.length}
+            />
+            <PortalNavItem
+              icon={<BellRing className="w-4 h-4" />}
+              label="الإعلانات والتنبيهات"
+              active={activeTab === "announcements"}
+              onClick={() => handleSelectTab("announcements")}
+              badge={announcements.length}
+            />
+          </nav>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={handleRefreshPortal}
-            disabled={isRefreshing}
-            className="bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition disabled:opacity-60"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 text-[#00D8F6] ${isRefreshing ? "animate-spin" : ""}`} />
-            {isRefreshing ? "جاري التحديث..." : "تحديث البيانات"}
-          </button>
+        <div className="p-4 border-t border-slate-800/80 space-y-2 text-xs">
           <button
             type="button"
             onClick={() => {
               setPassMsg("");
               setShowPassModal(true);
             }}
-            className="bg-slate-800 hover:bg-slate-700 text-[#00D8F6] border border-slate-700 px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition"
+            className="w-full bg-slate-800 hover:bg-slate-700 text-[#00D8F6] border border-slate-700 px-3 py-2.5 rounded-xl font-bold flex items-center justify-center gap-1.5 transition"
           >
             <KeyRound className="w-4 h-4" /> تغيير كلمة المرور
           </button>
           <button
             type="button"
             onClick={handleLogout}
-            className="bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition"
+            className="w-full bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 px-3 py-2.5 rounded-xl font-bold flex items-center justify-center gap-1.5 transition"
           >
             <LogOut className="w-4 h-4" /> خروج
           </button>
         </div>
-      </header>
+      </aside>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {/* المطالبات والفواتير */}
-        <div className="bg-[#0B192C] border border-slate-800 rounded-2xl p-5 space-y-3">
-          <h3 className="font-bold text-white text-sm flex items-center gap-2">
-            <Receipt className="w-4 h-4 text-[#00D8F6]" /> المطالبات والفواتير
-          </h3>
-          <div className="space-y-2.5 max-h-[420px] overflow-y-auto pl-1 scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-slate-900">
-            {unitInvoices.length === 0 ? (
-              <p className="text-xs text-slate-500">لا توجد مطالبات حالية.</p>
-            ) : (
-              unitInvoices.map((inv) => {
-                const total = Number(inv.amount) || 0;
-                const paid =
-                  inv.paidAmount !== undefined && inv.paidAmount !== null
-                    ? Number(inv.paidAmount) || 0
-                    : inv.status === "مدفوع"
-                      ? total
-                      : 0;
-                const remaining = Math.max(0, total - paid);
-                const label =
-                  total > 0 && remaining === 0
-                    ? "مدفوع"
-                    : paid > 0
-                      ? "سداد جزئي"
-                      : inv.status || "قيد الانتظار";
-
-                return (
-                  <div
-                    key={inv.id}
-                    className="bg-[#070F1B] p-3 rounded-xl border border-slate-800 flex justify-between text-xs"
-                  >
-                    <div>
-                      <p className="font-bold text-slate-200">{inv.type}</p>
-                      <p className="text-[10px] text-slate-400">الاستحقاق: {inv.dueDate}</p>
-                      {paid > 0 && remaining > 0 && (
-                        <p className="text-[10px] text-emerald-400 mt-0.5">
-                          مسدد: {paid.toLocaleString()} ج.م • متبقي: {remaining.toLocaleString()} ج.م
-                        </p>
-                      )}
-                    </div>
-                    <div className="text-left">
-                      <p className="font-bold text-white">{total.toLocaleString()} ج.م</p>
-                      <span
-                        className={`text-[10px] font-semibold ${
-                          label === "مدفوع"
-                            ? "text-emerald-400"
-                            : label === "سداد جزئي"
-                              ? "text-sky-300"
-                              : "text-amber-400"
-                        }`}
-                      >
-                        {label}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })
-            )}
+      <main className="flex-1 flex flex-col min-w-0">
+        <header className="bg-[#0B192C]/90 backdrop-blur border-b border-slate-800 px-4 sm:px-6 lg:px-8 py-4 flex flex-wrap items-center justify-between gap-4 sticky top-0 z-10">
+          <div>
+            <span className="text-xs text-[#00D8F6] font-bold">بوابة الخدمات</span>
+            <h1 className="text-lg sm:text-xl font-black text-white">
+              مرحباً بك، {activeUnit.tenant} (الوحدة {activeUnit.id})
+            </h1>
+            <p className="text-xs text-slate-400">
+              الدور: {activeUnit.floor} • المساحة: {activeUnit.area || "غير محددة"}
+            </p>
           </div>
-        </div>
 
-        {/* بلاغات الصيانة */}
-        <div className="bg-[#0B192C] border border-slate-800 rounded-2xl p-5 space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="font-bold text-white text-sm flex items-center gap-2">
-              <Wrench className="w-4 h-4 text-amber-400" /> بلاغات الصيانة
-            </h3>
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => setShowAddTicketModal(true)}
-              className="bg-[#00D8F6] text-slate-950 font-bold px-2.5 py-1 rounded-lg text-xs flex items-center gap-1"
+              className="bg-[#00D8F6] text-slate-950 font-bold px-3.5 py-2 rounded-xl text-xs flex items-center gap-1.5 hover:brightness-110 transition"
             >
-              <Plus className="w-3.5 h-3.5" /> تقديم بلاغ
+              <Plus className="w-4 h-4" /> تقديم بلاغ
+            </button>
+            <button
+              type="button"
+              onClick={handleRefreshPortal}
+              disabled={isRefreshing}
+              className="bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition disabled:opacity-60"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 text-[#00D8F6] ${isRefreshing ? "animate-spin" : ""}`}
+              />
+              {isRefreshing ? "جاري التحديث..." : "تحديث البيانات"}
             </button>
           </div>
+        </header>
 
-          <div className="space-y-3 max-h-[420px] overflow-y-auto pl-1 scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-slate-900">
-            {unitTickets.length === 0 ? (
-              <p className="text-xs text-slate-500">لا توجد بلاغات صيانة.</p>
-            ) : (
-              unitTickets.map((tck) => {
-                const isExternal = tck.billingType === "خارج العقد";
-                const isInside = tck.billingType === "داخل العقد";
-                const needsClientApproval =
-                  isExternal && tck.approvalStatus === "بانتظار موافقة العميل";
-                const feeAmount = Number(tck.serviceFee) || 0;
+        <div className="p-4 sm:p-6 lg:p-8 flex-1 space-y-6">
+          {activeTab === "overview" && (
+            <div className="space-y-6">
+              {renderTicketsCard()}
+              {renderInvoicesCard()}
+              {renderAnnouncementsCard()}
+            </div>
+          )}
 
-                return (
-                  <div
-                    key={tck.id}
-                    className="bg-[#070F1B] p-3.5 rounded-xl border border-slate-800 text-xs space-y-2.5"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <p className="font-bold text-slate-200">{tck.title}</p>
-                      {tck.billingType && tck.billingType !== "غير محدد" && (
-                        <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-bold shrink-0 ${
-                            isExternal
-                              ? "bg-amber-500/15 text-amber-300 border border-amber-500/30"
-                              : "bg-sky-500/15 text-sky-300 border border-sky-500/30"
-                          }`}
-                        >
-                          {tck.billingType}
-                        </span>
-                      )}
-                    </div>
-
-                    <p className="text-[10px] text-slate-400">
-                      التصنيف: {tck.category} • الحالة: {tck.status}
-                    </p>
-
-                    {isExternal && feeAmount > 0 && (
-                      <div className="bg-[#0B192C] border border-amber-500/30 rounded-xl p-3 space-y-2">
-                        <div className="flex items-center justify-between text-[11px]">
-                          <span className="text-slate-300">القيمة المقدرة للصيانة (خارج العقد):</span>
-                          <span className="font-black text-amber-300">
-                            {feeAmount.toLocaleString()} ج.م
-                          </span>
-                        </div>
-                        <p className="text-[10px] text-slate-400">
-                          حالة الاعتماد: {tck.approvalStatus || "بانتظار موافقة العميل"}
-                        </p>
-
-                        {needsClientApproval ? (
-                          <button
-                            type="button"
-                            disabled={approvingTicketId === tck.id}
-                            onClick={() => handleApproveExternalMaintenance(tck)}
-                            className="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold py-2 px-3 rounded-lg text-[11px] flex items-center justify-center gap-1.5 transition disabled:opacity-60"
-                          >
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            {approvingTicketId === tck.id
-                              ? "جاري تسجيل الموافقة وإصدار المطالبة..."
-                              : `الموافقة على قيمة الصيانة وإصدار المطالبة (${feeAmount.toLocaleString()} ج.م)`}
-                          </button>
-                        ) : (
-                          <p className="text-[10px] text-emerald-400 font-semibold flex items-center gap-1">
-                            <CheckCircle2 className="w-3 h-3" /> تم اعتماد التكلفة وإصدار المطالبة بنجاح
-                          </p>
-                        )}
-                      </div>
-                    )}
-
-                    {isInside && (
-                      <p className="text-[10px] text-sky-300 bg-[#0B192C] p-2 rounded-lg border border-sky-500/20">
-                        صيانة داخل العقد — تتحملها شركة التشغيل (لا تتطلب موافقة مالية من العميل).
-                      </p>
-                    )}
-                  </div>
-                );
-              })
-            )}
-          </div>
+          {activeTab === "tickets" && renderTicketsCard()}
+          {activeTab === "invoices" && renderInvoicesCard()}
+          {activeTab === "announcements" && renderAnnouncementsCard()}
         </div>
-
-        {/* الإعلانات والتنبيهات */}
-        <div className="bg-[#0B192C] border border-slate-800 rounded-2xl p-5 space-y-3 md:col-span-2 lg:col-span-1">
-          <h3 className="font-bold text-white text-sm flex items-center gap-2">
-            <BellRing className="w-4 h-4 text-rose-400" /> الإعلانات والتنبيهات
-          </h3>
-          <div className="space-y-2.5 max-h-[420px] overflow-y-auto pl-1 scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-slate-900">
-            {announcements.length === 0 ? (
-              <p className="text-xs text-slate-500">لا توجد تنبيهات عامة.</p>
-            ) : (
-              announcements.map((anc) => (
-                <div
-                  key={anc.id}
-                  className="bg-[#070F1B] p-3 rounded-xl border border-slate-800 text-xs space-y-1"
-                >
-                  <p className="font-bold text-[#00D8F6]">{anc.title}</p>
-                  <p className="text-slate-300 text-[11px]">{anc.content}</p>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-      </div>
+      </main>
 
       {showAddTicketModal && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
@@ -706,5 +813,33 @@ export default function PortalPage() {
         </div>
       )}
     </div>
+  );
+}
+
+function PortalNavItem({ icon, label, active, onClick, badge, badgeColor }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all ${
+        active
+          ? "bg-gradient-to-r from-[#00D8F6] to-blue-600 text-slate-950 font-bold"
+          : "text-slate-300 hover:bg-slate-800/60 hover:text-white"
+      }`}
+    >
+      <div className="flex items-center gap-3">
+        {icon}
+        <span>{label}</span>
+      </div>
+      {badge !== undefined && (
+        <span
+          className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+            badgeColor || "bg-slate-800 text-slate-200 border-slate-700"
+          }`}
+        >
+          {badge}
+        </span>
+      )}
+    </button>
   );
 }
