@@ -21,11 +21,9 @@ import {
 } from "../../lib/mmsData";
 import SummaryTab from "../../components/portal/SummaryTab";
 import PortalMaintenanceTab from "../../components/portal/PortalMaintenanceTab";
-import {
-  PortalBillingTab,
-  PortalAnnouncementsTab,
-  PortalInvoiceModal,
-} from "../../components/portal/PortalBillingTab";
+import { PortalBillingTab } from "../../components/portal/PortalBillingTab";
+import PortalAnnouncementsTab from "../../components/portal/PortalAnnouncementsTab";
+import PortalInvoiceModal from "../../components/portal/PortalInvoiceModal";
 
 export default function PortalPage() {
   const [mallName, setMallName] = useState(DEFAULT_PORTAL_CONFIG.mallName);
