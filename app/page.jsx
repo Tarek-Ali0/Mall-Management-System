@@ -13,196 +13,43 @@ import {
   Plus,
   AlertTriangle,
   Printer,
-  X,
   ShieldCheck,
   Send,
-  Check,
   Sparkles,
   Calendar,
   DollarSign,
-  Trash2,
   UserCheck,
   ExternalLink,
-  Save,
-  Pencil,
   Users,
   Lock,
   LogOut,
   KeyRound,
-  History,
+  X,
   Archive,
-  FileCheck2,
-  ThumbsUp,
 } from "lucide-react";
 import { supabase } from "../lib/supabaseClient";
+import {
+  DEFAULT_MALL_CONFIG,
+  ALL_PERMISSION_KEYS,
+  INITIAL_USERS,
+  mapUserToDb,
+  mapUserFromDb,
+  mapUnitToDb,
+  mapUnitFromDb,
+  mapInvoiceToDb,
+  mapInvoiceFromDb,
+  mapTicketToDb,
+  mapTicketFromDb,
+} from "../lib/mmsData";
 
-const DEFAULT_MALL_CONFIG = {
-  mallName: "مول الماسة 1",
-  floors: [
-    { id: "ground", code: "G", name: "الدور الأرضي", category: "تجاري (محلات)", unitsCount: 40, notes: "محلات تجارية رئيسية" },
-    { id: "duplex", code: "DX", name: "دور الدوبليكس", category: "دوبليكس تجاري", unitsCount: 20, notes: "ملحق علوي لبعض الوحدات التجارية بالدور الأرضي" },
-    { id: "first", code: "F1", name: "الدور الأول العلوي", category: "إداري", unitsCount: 30, notes: "مكاتب وخدمات" },
-    { id: "second", code: "F2", name: "الدور الثاني", category: "إداري", unitsCount: 30, notes: "وحدات إدارية وخدمات" },
-  ],
-};
-
-const ALL_PERMISSION_KEYS = [
-  { key: "canViewBilling", label: "عرض التحصيل والفواتير" },
-  { key: "canManageBilling", label: "إضافة وتحصيل الفواتير" },
-  { key: "canManageUnits", label: "إضافة وتعديل الوحدات والملاك" },
-  { key: "canManageTickets", label: "إدارة بلاغات الصيانة" },
-  { key: "canManageAnnouncements", label: "إرسال وإدارة التنبيهات" },
-  { key: "canManageSettings", label: "تعديل إعدادات المول والأدوار" },
-  { key: "canDelete", label: "حذف السجلات" },
-  { key: "canManageUsers", label: "إدارة المستخدمين والصلاحيات" },
-];
-
-const INITIAL_USERS = [
-  {
-    id: "USR-ADMIN",
-    name: "مدير النظام الرئيسي",
-    roleTitle: "إدارة المول",
-    badge: "Admin Access",
-    password: "admin",
-    permissions: Object.fromEntries(ALL_PERMISSION_KEYS.map((p) => [p.key, true])),
-  },
-];
-
-const mapUserToDb = (u) => ({
-  id: u.id,
-  name: u.name,
-  role_title: u.roleTitle,
-  badge: u.badge,
-  password: u.password,
-  permissions: u.permissions,
-});
-
-const mapUserFromDb = (row) => ({
-  id: row.id,
-  name: row.name,
-  roleTitle: row.role_title || "مستخدم",
-  badge: row.badge || "Staff",
-  password: row.password || "1234",
-  permissions: Object.fromEntries(ALL_PERMISSION_KEYS.map((p) => [p.key, Boolean(row.permissions?.[p.key])])),
-});
-
-const mapUnitToDb = (u) => ({
-  id: u.id,
-  tenant: u.tenant,
-  ownership_type: u.ownershipType || "مستأجر",
-  is_subleased: Boolean(u.isSubleased),
-  subtenant_name: u.subtenantName || "",
-  sublease_rent: Number(u.subleaseRent) || 0,
-  sublease_expire_date: u.subleaseExpireDate || "",
-  type: u.type,
-  area: u.area || "",
-  rent: u.ownershipType === "مالك" ? 0 : Number(u.rent) || 0,
-  status: u.status || (u.ownershipType === "مالك" ? (u.isSubleased ? "مؤجرة للغير" : "مملوكة للمالك") : "نشط"),
-  expire_date: u.ownershipType === "مالك" ? "" : u.expireDate || "",
-  floor: u.floor || "الدور الأرضي",
-  phone: u.phone || "",
-  portal_password: u.portalPassword || "1234",
-  contract_history: Array.isArray(u.contractHistory) ? u.contractHistory : [],
-  maintenance_deposit: Number(u.maintenanceDeposit) || 0,
-});
-
-const mapUnitFromDb = (row) => {
-  const ownershipType = row.ownership_type || "مستأجر";
-  const isSubleased = Boolean(row.is_subleased);
-  return {
-    id: row.id,
-    tenant: row.tenant,
-    ownershipType,
-    isSubleased,
-    subtenantName: row.subtenant_name || "",
-    subleaseRent: Number(row.sublease_rent) || 0,
-    subleaseExpireDate: row.sublease_expire_date || "",
-    type: row.type,
-    area: row.area || "",
-    rent: ownershipType === "مالك" ? 0 : Number(row.rent) || 0,
-    status: row.status || (ownershipType === "مالك" ? (isSubleased ? "مؤجرة للغير" : "مملوكة للمالك") : "نشط"),
-    expireDate: ownershipType === "مالك" ? "" : row.expire_date || "",
-    floor: row.floor || "الدور الأرضي",
-    phone: row.phone || "",
-    portalPassword: row.portal_password || "1234",
-    contractHistory: Array.isArray(row.contract_history) ? row.contract_history : [],
-    maintenanceDeposit: Number(row.maintenance_deposit) || 0,
-  };
-};
-
-const mapInvoiceToDb = (inv) => ({
-  id: inv.id,
-  unit_id: inv.unitId,
-  tenant: inv.tenant,
-  amount: Number(inv.amount) || 0,
-  type: inv.type,
-  due_date: inv.dueDate,
-  status: inv.status,
-  payment_date: inv.paymentDate || "-",
-});
-
-const mapInvoiceFromDb = (row) => ({
-  id: row.id,
-  unitId: row.unit_id,
-  tenant: row.tenant,
-  amount: Number(row.amount) || 0,
-  type: row.type,
-  dueDate: row.due_date,
-  status: row.status,
-  paymentDate: row.payment_date || "-",
-});
-
-const mapTicketToDb = (t) => ({
-  id: t.id,
-  unit_id: t.unitId,
-  title: t.title,
-  priority: t.priority,
-  status: t.status,
-  category: t.category || "عام",
-  date_label: t.date || "الآن",
-  assigned_to: t.assignedTo || "فريق الصيانة",
-  billing_type: t.billingType || "غير محدد",
-  service_fee: Number(t.serviceFee) || 0,
-  payment_status: t.paymentStatus || "غير محدد",
-  approval_status: t.approvalStatus || "غير مطلوب",
-  deposit_covered: Boolean(t.depositCovered),
-  invoice_issued: Boolean(t.invoiceIssued),
-  invoice_id: t.invoiceId || null,
-});
-
-const mapTicketFromDb = (row) => ({
-  id: row.id,
-  unitId: row.unit_id,
-  title: row.title,
-  priority: row.priority,
-  status: row.status,
-  category: row.category || "عام",
-  date: row.date_label || "الآن",
-  assignedTo: row.assigned_to || "فريق الصيانة",
-  billingType: row.billing_type || "غير محدد",
-  serviceFee: Number(row.service_fee) || 0,
-  paymentStatus: row.payment_status || "غير محدد",
-  approvalStatus: row.approval_status || "غير مطلوب",
-  depositCovered: Boolean(row.deposit_covered),
-  invoiceIssued: Boolean(row.invoice_issued),
-  invoiceId: row.invoice_id || null,
-});
-
-function BrandLogoBlock({ compact = false }) {
-  return (
-    <div className="flex flex-col items-center text-center gap-1.5">
-      <img
-        src="/valict-logo.png"
-        alt="MMS Logo"
-        className={`${compact ? "h-12" : "h-14"} w-auto max-w-[190px] object-contain`}
-      />
-      <div>
-        <div className="text-base font-black tracking-widest text-white leading-tight">MMS</div>
-        <div className="text-[11px] text-slate-400 font-medium leading-tight">Mall Management System</div>
-      </div>
-    </div>
-  );
-}
+import BrandLogoBlock from "../components/mms/BrandLogoBlock";
+import Modal from "../components/mms/Modal";
+import UnitsTab from "../components/mms/UnitsTab";
+import BillingTab from "../components/mms/BillingTab";
+import MaintenanceTab from "../components/mms/MaintenanceTab";
+import AnnouncementsTab from "../components/mms/AnnouncementsTab";
+import UsersTab from "../components/mms/UsersTab";
+import SettingsTab from "../components/mms/SettingsTab";
 
 export default function App() {
   const [users, setUsers] = useState(INITIAL_USERS);
@@ -819,9 +666,6 @@ export default function App() {
     setShowAddTicketModal(false);
   };
 
-  // تقييم البلاغ:
-  // - داخل العقد: تكلفة المصنعيات/قطع الغيار تُحصَّل من الجهة الثالثة المسؤولة عن الوديعة (ولا تُحصّل من العميل ولا تُخصم من رصيد الوديعة المعروض)
-  // - خارج العقد: تكلفة الصيانة تُحصَّل من العميل بعد موافقته
   const handleEvaluateTicket = async (ticketId, { billingType, serviceFee, assignedTo }) => {
     const isInside = billingType === "داخل العقد";
     const feeNum = Math.max(0, Number(serviceFee) || 0);
@@ -1327,611 +1171,82 @@ export default function App() {
           )}
 
           {activeTab === "units" && (
-            <div className="space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-[#0B192C] p-4 rounded-2xl border border-slate-800">
-                <div>
-                  <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                    <Building2 className="w-5 h-5 text-[#00D8F6]" /> دليل الوحدات والملاك والعقود
-                  </h2>
-                  <p className="text-xs text-slate-400">إدارة الوحدات والملاك والمستأجرين ووديعة الصيانة والسجل التاريخي</p>
-                </div>
-                {perms.canManageUnits && (
-                  <button type="button" onClick={() => setShowAddUnitModal(true)} className="bg-gradient-to-r from-[#00D8F6] to-blue-600 text-slate-950 font-bold px-4 py-2 rounded-xl text-xs flex items-center gap-1.5 hover:brightness-110 transition">
-                    <Plus className="w-4 h-4" /> إضافة وحدة جديدة
-                  </button>
-                )}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                {unitFilterOptions.map((filter) => (
-                  <button key={filter} type="button" onClick={() => setUnitFilter(filter)} className={`px-3 py-1.5 rounded-xl text-xs font-medium border transition ${unitFilter === filter ? "bg-[#00D8F6] text-slate-950 font-bold border-[#00D8F6]" : "bg-[#0B192C] text-slate-300 border-slate-800 hover:border-slate-700"}`}>
-                    {filter}
-                  </button>
-                ))}
-              </div>
-
-              <div className="bg-[#0B192C] border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-right text-xs">
-                    <thead className="bg-[#070F1B] text-slate-400 border-b border-slate-800 font-semibold">
-                      <tr>
-                        <th className="p-4">رقم الوحدة</th>
-                        <th className="p-4">المالك / المستأجر</th>
-                        <th className="p-4">الصفة</th>
-                        <th className="p-4">التفاصيل المالية والوديعة</th>
-                        <th className="p-4">نهاية العقد</th>
-                        <th className="p-4">الحالة</th>
-                        <th className="p-4 text-center">إجراء</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-800/60 text-slate-200">
-                      {filteredUnits.length === 0 ? (
-                        <tr>
-                          <td colSpan="7" className="p-8 text-center text-slate-500">لا توجد وحدات مضافة بعد.</td>
-                        </tr>
-                      ) : (
-                        filteredUnits.map((unit) => {
-                          const isOwner = unit.ownershipType === "مالك";
-                          const historyCount = Array.isArray(unit.contractHistory) ? unit.contractHistory.length : 0;
-                          return (
-                            <tr key={unit.id} className="hover:bg-slate-800/40 transition">
-                              <td className="p-4 font-bold text-[#00D8F6]">
-                                {unit.id}
-                                <span className="block text-[10px] text-slate-400 font-normal">{unit.floor} • {unit.area}</span>
-                                {historyCount > 0 && (
-                                  <span className="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 text-[9px]">
-                                    <History className="w-2.5 h-2.5 text-[#00D8F6]" /> سجل سابق ({historyCount})
-                                  </span>
-                                )}
-                              </td>
-                              <td className="p-4">
-                                <p className="font-bold text-slate-100">{unit.tenant}</p>
-                                <p className="text-[10px] text-slate-400">{unit.phone}</p>
-                                <p className="text-[10px] text-[#00D8F6] font-mono mt-0.5">باسورد الدخول: {unit.portalPassword || "1234"}</p>
-                              </td>
-                              <td className="p-4">
-                                <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${isOwner ? "bg-indigo-500/15 text-indigo-300 border-indigo-500/30" : "bg-cyan-500/15 text-cyan-300 border-cyan-500/30"}`}>
-                                  {unit.ownershipType}
-                                </span>
-                              </td>
-                              <td className="p-4 text-slate-300 space-y-0.5">
-                                {isOwner ? (
-                                  unit.isSubleased ? (
-                                    <>
-                                      <p className="text-emerald-400 font-semibold">مؤجر للغير: {unit.subtenantName || "مستأجر فرعي"}</p>
-                                      <p className="text-[10px] text-slate-400">إيجار التأجير: {Number(unit.subleaseRent || 0).toLocaleString()} ج.م</p>
-                                    </>
-                                  ) : (
-                                    <span className="text-slate-400">بدون عقد إيجار (ملك خاص)</span>
-                                  )
-                                ) : (
-                                  <p className="font-bold text-emerald-400">{Number(unit.rent || 0).toLocaleString()} ج.م / شهر</p>
-                                )}
-                                <p className="text-[10px] text-cyan-300">
-                                  وديعة الصيانة: {Number(unit.maintenanceDeposit || 0).toLocaleString()} ج.م
-                                </p>
-                              </td>
-                              <td className="p-4 text-slate-300">
-                                {isOwner ? (unit.isSubleased ? unit.subleaseExpireDate || "-" : "لا يوجد عقد إيجار") : unit.expireDate || "-"}
-                              </td>
-                              <td className="p-4">
-                                <span className="px-2.5 py-1 rounded-full text-[10px] font-bold border bg-emerald-500/10 text-emerald-400 border-emerald-500/30">
-                                  {unit.status}
-                                </span>
-                              </td>
-                              <td className="p-4 text-center">
-                                <div className="inline-flex items-center gap-1.5">
-                                  {perms.canManageUnits && (
-                                    <button
-                                      type="button"
-                                      onClick={() => openEditUnitModal(unit)}
-                                      className="bg-[#00D8F6]/10 hover:bg-[#00D8F6]/20 text-[#00D8F6] border border-[#00D8F6]/30 px-2.5 py-1 rounded text-[10px] font-bold inline-flex items-center gap-1 transition"
-                                    >
-                                      <Pencil className="w-3 h-3" /> تعديل
-                                    </button>
-                                  )}
-                                  {perms.canDelete && (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleRequestDeleteUnit(unit)}
-                                      className="bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 px-2.5 py-1 rounded text-[10px] font-bold inline-flex items-center gap-1 transition"
-                                    >
-                                      <Trash2 className="w-3 h-3" /> حذف
-                                    </button>
-                                  )}
-                                </div>
-                              </td>
-                            </tr>
-                          );
-                        })
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            </div>
+            <UnitsTab
+              filteredUnits={filteredUnits}
+              unitFilterOptions={unitFilterOptions}
+              unitFilter={unitFilter}
+              setUnitFilter={setUnitFilter}
+              perms={perms}
+              onOpenAddModal={() => setShowAddUnitModal(true)}
+              onOpenEditModal={openEditUnitModal}
+              onRequestDelete={handleRequestDeleteUnit}
+            />
           )}
 
           {activeTab === "billing" && perms.canViewBilling && (
-            <div className="space-y-6">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="bg-[#0B192C] p-4 rounded-2xl border border-slate-800">
-                  <p className="text-xs text-slate-400">إجمالي المطالبات والفواتير</p>
-                  <p className="text-xl font-black text-white mt-1">{dynamicKpis.totalBilled.toLocaleString()} ج.م</p>
-                </div>
-                <div className="bg-[#0B192C] p-4 rounded-2xl border border-slate-800">
-                  <p className="text-xs text-slate-400">المحصّل في الخزينة</p>
-                  <p className="text-xl font-black text-emerald-400 mt-1">{dynamicKpis.totalCollected.toLocaleString()} ج.م</p>
-                </div>
-                <div className="bg-[#0B192C] p-4 rounded-2xl border border-slate-800">
-                  <p className="text-xs text-slate-400">مطالبات لم تُحصّل بعد</p>
-                  <p className="text-xl font-black text-amber-400 mt-1">{dynamicKpis.totalPending.toLocaleString()} ج.م</p>
-                </div>
-              </div>
-
-              <div className="bg-[#0B192C] border border-slate-800 rounded-2xl p-4 space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-800">
-                  <h3 className="font-bold text-slate-100 text-sm flex items-center gap-2">
-                    <CreditCard className="w-4 h-4 text-[#00D8F6]" /> سجل المطالبات والفواتير المحصّلة
-                  </h3>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {perms.canManageBilling && (
-                      <button type="button" onClick={() => setShowAddInvoiceModal(true)} className="bg-gradient-to-r from-[#00D8F6] to-blue-600 text-slate-950 font-bold px-3 py-1.5 rounded-lg text-xs flex items-center gap-1 hover:brightness-110 transition">
-                        <Plus className="w-3.5 h-3.5" /> مطالبة / فاتورة جديدة
-                      </button>
-                    )}
-                    {[
-                      { key: "الكل", label: "الكل" },
-                      { key: "قيد الانتظار", label: "مطالبة" },
-                      { key: "متأخر", label: "متأخرة" },
-                      { key: "مدفوع", label: "محصّل" },
-                    ].map((filter) => (
-                      <button
-                        key={filter.key}
-                        type="button"
-                        onClick={() => setInvoiceFilter(filter.key)}
-                        className={`px-2.5 py-1 rounded-lg text-xs transition ${
-                          invoiceFilter === filter.key ? "bg-[#00D8F6] text-slate-950 font-bold" : "bg-slate-800 text-slate-300 hover:bg-slate-700"
-                        }`}
-                      >
-                        {filter.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="overflow-x-auto">
-                  <table className="w-full text-right text-xs">
-                    <thead className="bg-[#070F1B] text-slate-400 border-b border-slate-800">
-                      <tr>
-                        <th className="p-3">رقم المرجع</th>
-                        <th className="p-3">الوحدة والطرف / الجهة</th>
-                        <th className="p-3">البيان</th>
-                        <th className="p-3">المبلغ</th>
-                        <th className="p-3">الاستحقاق</th>
-                        <th className="p-3">الحالة</th>
-                        <th className="p-3 text-center">إجراء</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-800/60">
-                      {filteredInvoices.length === 0 ? (
-                        <tr>
-                          <td colSpan="7" className="p-8 text-center text-slate-500">لا توجد مطالبات أو فواتير مسجلة.</td>
-                        </tr>
-                      ) : (
-                        filteredInvoices.map((inv) => {
-                          const isPaid = inv.status === "مدفوع";
-                          return (
-                            <tr key={inv.id} className="hover:bg-slate-800/40 transition">
-                              <td className="p-3 font-mono font-semibold text-slate-300">{inv.id}</td>
-                              <td className="p-3 font-bold text-slate-100">{inv.tenant} ({inv.unitId})</td>
-                              <td className="p-3 text-slate-300">{inv.type}</td>
-                              <td className="p-3 font-bold text-white">{inv.amount.toLocaleString()} ج.م</td>
-                              <td className="p-3 text-slate-400">{inv.dueDate}</td>
-                              <td className="p-3">
-                                <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${isPaid ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/30" : "bg-amber-500/10 text-amber-400 border-amber-500/30"}`}>
-                                  {isPaid ? "محصّل" : inv.status}
-                                </span>
-                              </td>
-                              <td className="p-3 text-center flex items-center justify-center gap-2">
-                                {perms.canManageBilling && !isPaid && (
-                                  <button type="button" onClick={() => handlePayInvoice(inv.id)} className="bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/30 px-2 py-1 rounded text-[10px] font-bold transition">
-                                    تحصيل الآن
-                                  </button>
-                                )}
-                                <button type="button" onClick={() => { setSelectedInvoice(inv); setShowInvoiceModal(true); }} className="bg-slate-800 hover:bg-[#00D8F6] hover:text-slate-950 text-slate-200 border border-slate-700 px-2.5 py-1 rounded text-[10px] font-semibold flex items-center gap-1 transition">
-                                  <Printer className="w-3 h-3" /> {isPaid ? "الإيصال" : "المطالبة"}
-                                </button>
-                                {perms.canDelete && (
-                                  <button
-                                    type="button"
-                                    onClick={() => setDeleteTarget({ kind: "invoice", id: inv.id, label: `السجل ${inv.id}` })}
-                                    className="bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 px-2 py-1 rounded text-[10px] font-bold inline-flex items-center gap-1 transition"
-                                  >
-                                    <Trash2 className="w-3 h-3" /> حذف
-                                  </button>
-                                )}
-                              </td>
-                            </tr>
-                          );
-                        })
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            </div>
+            <BillingTab
+              dynamicKpis={dynamicKpis}
+              filteredInvoices={filteredInvoices}
+              invoiceFilter={invoiceFilter}
+              setInvoiceFilter={setInvoiceFilter}
+              perms={perms}
+              onOpenAddModal={() => setShowAddInvoiceModal(true)}
+              onPayInvoice={handlePayInvoice}
+              onSelectInvoice={(inv) => {
+                setSelectedInvoice(inv);
+                setShowInvoiceModal(true);
+              }}
+              onRequestDelete={(id) => setDeleteTarget({ kind: "invoice", id, label: `السجل ${id}` })}
+            />
           )}
 
           {activeTab === "maintenance" && (
-            <div className="space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#0B192C] p-4 rounded-2xl border border-slate-800">
-                <div>
-                  <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                    <Wrench className="w-5 h-5 text-amber-400" /> مركز الصيانة والخدمات الفنية
-                  </h2>
-                  <p className="text-xs text-slate-400">داخل العقد يُصدر مطالبة على الجهة المسؤولة عن الوديعة • خارج العقد يُصدر مطالبة على العميل بعد الموافقة</p>
-                </div>
-                {perms.canManageTickets && (
-                  <button type="button" onClick={() => setShowAddTicketModal(true)} className="bg-gradient-to-r from-[#00D8F6] to-blue-600 text-slate-950 font-bold px-4 py-2 rounded-xl text-xs flex items-center gap-1.5 hover:brightness-110 transition">
-                    <Plus className="w-4 h-4" /> بلاغ صيانة جديد
-                  </button>
-                )}
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                <KanbanColumn title="بلاغات جديدة / بانتظار التقييم" count={tickets.filter((t) => t.status === "new").length} color="border-rose-500/50 bg-rose-500/5">
-                  {tickets.filter((t) => t.status === "new").map((ticket) => (
-                    <TicketCard
-                      key={ticket.id}
-                      ticket={ticket}
-                      canManageTickets={perms.canManageTickets}
-                      canDelete={perms.canDelete}
-                      onMove={(status) => moveTicket(ticket.id, status)}
-                      onEvaluate={(payload) => handleEvaluateTicket(ticket.id, payload)}
-                      onApproveClient={() => handleClientApproveTicket(ticket.id)}
-                      onResolveAndInvoice={() => handleResolveAndIssueInvoice(ticket.id)}
-                      onDelete={() => setDeleteTarget({ kind: "ticket", id: ticket.id, label: `البلاغ ${ticket.id}` })}
-                    />
-                  ))}
-                </KanbanColumn>
-
-                <KanbanColumn title="قيد التنفيذ" count={tickets.filter((t) => t.status === "in_progress").length} color="border-amber-500/50 bg-amber-500/5">
-                  {tickets.filter((t) => t.status === "in_progress").map((ticket) => (
-                    <TicketCard
-                      key={ticket.id}
-                      ticket={ticket}
-                      canManageTickets={perms.canManageTickets}
-                      canDelete={perms.canDelete}
-                      onMove={(status) => moveTicket(ticket.id, status)}
-                      onEvaluate={(payload) => handleEvaluateTicket(ticket.id, payload)}
-                      onApproveClient={() => handleClientApproveTicket(ticket.id)}
-                      onResolveAndInvoice={() => handleResolveAndIssueInvoice(ticket.id)}
-                      onDelete={() => setDeleteTarget({ kind: "ticket", id: ticket.id, label: `البلاغ ${ticket.id}` })}
-                    />
-                  ))}
-                </KanbanColumn>
-
-                <KanbanColumn title="تم الحل" count={tickets.filter((t) => t.status === "resolved").length} color="border-emerald-500/50 bg-emerald-500/5">
-                  {tickets.filter((t) => t.status === "resolved").map((ticket) => (
-                    <TicketCard
-                      key={ticket.id}
-                      ticket={ticket}
-                      canManageTickets={perms.canManageTickets}
-                      canDelete={perms.canDelete}
-                      onMove={(status) => moveTicket(ticket.id, status)}
-                      onEvaluate={(payload) => handleEvaluateTicket(ticket.id, payload)}
-                      onApproveClient={() => handleClientApproveTicket(ticket.id)}
-                      onResolveAndInvoice={() => handleResolveAndIssueInvoice(ticket.id)}
-                      onDelete={() => setDeleteTarget({ kind: "ticket", id: ticket.id, label: `البلاغ ${ticket.id}` })}
-                    />
-                  ))}
-                </KanbanColumn>
-              </div>
-            </div>
+            <MaintenanceTab
+              tickets={tickets}
+              perms={perms}
+              onOpenAddModal={() => setShowAddTicketModal(true)}
+              onMoveTicket={moveTicket}
+              onEvaluateTicket={handleEvaluateTicket}
+              onApproveClient={handleClientApproveTicket}
+              onResolveAndInvoice={handleResolveAndIssueInvoice}
+              onRequestDelete={(id) => setDeleteTarget({ kind: "ticket", id, label: `البلاغ ${id}` })}
+            />
           )}
 
           {activeTab === "announcements" && (
-            <div className="space-y-6">
-              <div className="flex items-center justify-between bg-[#0B192C] p-4 rounded-2xl border border-slate-800">
-                <div>
-                  <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                    <BellRing className="w-5 h-5 text-[#00D8F6]" /> سجل التنبيهات والإعلانات
-                  </h2>
-                  <p className="text-xs text-slate-400">بث الإشعارات للملاك والمستأجرين</p>
-                </div>
-                {perms.canManageAnnouncements && (
-                  <button type="button" onClick={() => setShowAnnouncementModal(true)} className="bg-[#00D8F6] text-slate-950 font-bold px-4 py-2 rounded-xl text-xs flex items-center gap-1.5">
-                    <Plus className="w-4 h-4" /> إعلان جديد
-                  </button>
-                )}
-              </div>
-
-              <div className="space-y-4">
-                {announcements.length === 0 ? (
-                  <div className="bg-[#0B192C] p-8 text-center text-slate-500 rounded-2xl border border-slate-800">لا توجد تنبيهات مرسلة حالياً.</div>
-                ) : (
-                  announcements.map((item) => (
-                    <div key={item.id} className="bg-[#0B192C] p-5 rounded-2xl border border-slate-800 space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${item.priority === "هام" ? "bg-rose-500/20 text-rose-400 border-rose-500/30" : "bg-[#00D8F6]/20 text-[#00D8F6] border-[#00D8F6]/30"}`}>{item.priority}</span>
-                          <h3 className="font-bold text-slate-100 text-sm">{item.title}</h3>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-[11px] text-slate-400">{item.date}</span>
-                          {perms.canDelete && (
-                            <button
-                              type="button"
-                              onClick={() => setDeleteTarget({ kind: "announcement", id: item.id, label: `التنبيه "${item.title}"` })}
-                              className="bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 px-2 py-0.5 rounded text-[10px] font-bold inline-flex items-center gap-1 transition"
-                            >
-                              <Trash2 className="w-3 h-3" /> حذف
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                      <p className="text-xs text-slate-300 leading-relaxed">{item.content}</p>
-                      <div className="pt-2 border-t border-slate-800/60 flex items-center justify-between text-[11px] text-slate-400">
-                        <span>المستهدف: <strong className="text-slate-200">{item.target}</strong></span>
-                        <span className="text-emerald-400 flex items-center gap-1"><Check className="w-3 h-3" /> تم الإرسال</span>
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
+            <AnnouncementsTab
+              announcements={announcements}
+              perms={perms}
+              onOpenAddModal={() => setShowAnnouncementModal(true)}
+              onRequestDelete={(id, title) => setDeleteTarget({ kind: "announcement", id, label: `التنبيه "${title}"` })}
+            />
           )}
 
           {activeTab === "users" && perms.canManageUsers && (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 text-xs">
-              <form onSubmit={handleCreateUser} className="bg-[#0B192C] border border-slate-800 rounded-2xl p-5 space-y-4">
-                <div className="border-b border-slate-800 pb-3">
-                  <h2 className="text-base font-bold text-white flex items-center gap-2">
-                    <Users className="w-4 h-4 text-[#00D8F6]" /> إنشاء مستخدم وتحديد صلاحياته
-                  </h2>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-slate-400 mb-1 font-semibold">اسم المستخدم</label>
-                    <input
-                      required
-                      type="text"
-                      value={newUserForm.name}
-                      onChange={(e) => setNewUserForm({ ...newUserForm, name: e.target.value })}
-                      className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-slate-400 mb-1 font-semibold">كلمة المرور</label>
-                    <input
-                      required
-                      type="text"
-                      value={newUserForm.password}
-                      onChange={(e) => setNewUserForm({ ...newUserForm, password: e.target.value })}
-                      className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-slate-400 mb-1 font-semibold">المسمى الوظيفي</label>
-                    <input
-                      type="text"
-                      value={newUserForm.roleTitle}
-                      onChange={(e) => setNewUserForm({ ...newUserForm, roleTitle: e.target.value })}
-                      className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-slate-400 mb-1 font-semibold">الشارة</label>
-                    <input
-                      type="text"
-                      value={newUserForm.badge}
-                      onChange={(e) => setNewUserForm({ ...newUserForm, badge: e.target.value })}
-                      className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
-                    />
-                  </div>
-                </div>
-
-                <div className="bg-[#070F1B] border border-slate-800 rounded-xl p-3.5 space-y-2.5">
-                  <p className="font-bold text-slate-200">تحديد الصلاحيات:</p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {ALL_PERMISSION_KEYS.map((item) => (
-                      <label key={item.key} className="flex items-center gap-2 text-slate-300 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={Boolean(newUserForm.permissions[item.key])}
-                          onChange={(e) =>
-                            setNewUserForm({
-                              ...newUserForm,
-                              permissions: { ...newUserForm.permissions, [item.key]: e.target.checked },
-                            })
-                          }
-                          className="rounded border-slate-600"
-                        />
-                        <span>{item.label}</span>
-                      </label>
-                    ))}
-                  </div>
-                </div>
-
-                <button type="submit" className="bg-gradient-to-r from-[#00D8F6] to-blue-600 text-slate-950 font-bold px-4 py-2.5 rounded-xl inline-flex items-center gap-1.5">
-                  <Plus className="w-4 h-4" /> حفظ المستخدم بالصلاحيات
-                </button>
-              </form>
-
-              <div className="bg-[#0B192C] border border-slate-800 rounded-2xl p-5 space-y-3">
-                <div className="border-b border-slate-800 pb-3">
-                  <h2 className="text-base font-bold text-white">المستخدمون الحاليون وتعديل صلاحياتهم</h2>
-                </div>
-                <div className="space-y-3">
-                  {users.map((u) => (
-                    <div key={u.id} className="bg-[#070F1B] border border-slate-800 rounded-xl p-3.5 space-y-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <div>
-                          <p className="font-bold text-white text-sm">{u.name}</p>
-                          <p className="text-[10px] text-slate-400">
-                            {u.roleTitle} • باسورد: <span className="font-mono text-[#00D8F6]">{u.password}</span>
-                          </p>
-                        </div>
-                        {u.id !== currentUser.id && perms.canDelete && (
-                          <button
-                            type="button"
-                            onClick={() => setDeleteTarget({ kind: "user", id: u.id, label: `المستخدم ${u.name}` })}
-                            className="bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 px-2 py-1 rounded text-[10px] font-bold inline-flex items-center gap-1"
-                          >
-                            <Trash2 className="w-3 h-3" /> حذف
-                          </button>
-                        )}
-                      </div>
-                      <div className="flex flex-wrap gap-1.5 pt-1">
-                        {ALL_PERMISSION_KEYS.map((p) => {
-                          const active = Boolean(u.permissions[p.key]);
-                          return (
-                            <button
-                              key={p.key}
-                              type="button"
-                              onClick={() => handleToggleUserPermission(u.id, p.key)}
-                              className={`px-2 py-1 rounded text-[10px] font-semibold border transition ${
-                                active ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30" : "bg-slate-800/70 text-slate-500 border-slate-700"
-                              }`}
-                            >
-                              {active ? "✓ " : "✕ "}{p.label}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
+            <UsersTab
+              users={users}
+              currentUser={currentUser}
+              perms={perms}
+              newUserForm={newUserForm}
+              setNewUserForm={setNewUserForm}
+              onCreateUser={handleCreateUser}
+              onToggleUserPermission={handleToggleUserPermission}
+              onRequestDelete={(id, name) => setDeleteTarget({ kind: "user", id, label: `المستخدم ${name}` })}
+            />
           )}
 
           {activeTab === "settings" && perms.canManageSettings && (
-            <form onSubmit={handleSaveSettings} className="bg-[#0B192C] border border-slate-800 rounded-2xl p-5 space-y-5 text-xs">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-4">
-                <div>
-                  <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                    <Settings className="w-5 h-5 text-[#00D8F6]" /> إعدادات المول وأكواد وأسماء الأدوار
-                  </h2>
-                  <p className="text-xs text-slate-400">عدّل كود واسم وعدد وحدات أي دور بسهولة</p>
-                </div>
-                <button type="submit" className="bg-gradient-to-r from-[#00D8F6] to-blue-600 text-slate-950 font-bold px-4 py-2 rounded-xl text-xs inline-flex items-center gap-1.5">
-                  <Save className="w-4 h-4" /> حفظ الإعدادات
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-slate-400 mb-1 font-semibold">اسم المول</label>
-                  <input
-                    type="text"
-                    value={draftConfig.mallName}
-                    onChange={(e) => setDraftConfig({ ...draftConfig, mallName: e.target.value })}
-                    className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
-                  />
-                </div>
-                <div className="bg-[#070F1B] border border-slate-800 rounded-xl p-3 flex items-center justify-between">
-                  <span className="text-slate-400">إجمالي وحدات المول المحسوب:</span>
-                  <span className="text-base font-black text-[#00D8F6]">
-                    {draftConfig.floors.reduce((acc, f) => acc + (Number(f.unitsCount) || 0), 0)} وحدة
-                  </span>
-                </div>
-              </div>
-
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <h3 className="font-bold text-slate-200">أدوار المول وكود كل دور</h3>
-                  <button type="button" onClick={handleAddFloorRow} className="bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-lg font-semibold border border-slate-700 inline-flex items-center gap-1">
-                    <Plus className="w-3.5 h-3.5 text-[#00D8F6]" /> إضافة دور
-                  </button>
-                </div>
-
-                {draftConfig.floors.map((floor, idx) => (
-                  <div key={floor.id} className="grid grid-cols-1 sm:grid-cols-5 gap-3 bg-[#070F1B] p-3.5 rounded-xl border border-slate-800">
-                    <div>
-                      <label className="block text-slate-400 mb-1 text-[10px]">كود الدور</label>
-                      <input
-                        type="text"
-                        value={floor.code || ""}
-                        onChange={(e) => {
-                          const next = [...draftConfig.floors];
-                          next[idx] = { ...next[idx], code: e.target.value };
-                          setDraftConfig({ ...draftConfig, floors: next });
-                        }}
-                        placeholder="G / DX / F1"
-                        className="w-full bg-[#0B192C] border border-slate-700 rounded-lg p-2 text-[#00D8F6] font-mono font-bold"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-slate-400 mb-1 text-[10px]">اسم الدور</label>
-                      <input
-                        type="text"
-                        value={floor.name}
-                        onChange={(e) => {
-                          const next = [...draftConfig.floors];
-                          next[idx] = { ...next[idx], name: e.target.value };
-                          setDraftConfig({ ...draftConfig, floors: next });
-                        }}
-                        className="w-full bg-[#0B192C] border border-slate-700 rounded-lg p-2 text-slate-200"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-slate-400 mb-1 text-[10px]">نوع النشاط</label>
-                      <select
-                        value={floor.category}
-                        onChange={(e) => {
-                          const next = [...draftConfig.floors];
-                          next[idx] = { ...next[idx], category: e.target.value };
-                          setDraftConfig({ ...draftConfig, floors: next });
-                        }}
-                        className="w-full bg-[#0B192C] border border-slate-700 rounded-lg p-2 text-slate-200"
-                      >
-                        <option value="تجاري (محلات)">تجاري (محلات)</option>
-                        <option value="دوبليكس تجاري">دوبليكس تجاري</option>
-                        <option value="إداري">إداري</option>
-                        <option value="مختلط">مختلط</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-slate-400 mb-1 text-[10px]">عدد الوحدات</label>
-                      <input
-                        type="number"
-                        min="0"
-                        value={floor.unitsCount}
-                        onChange={(e) => {
-                          const next = [...draftConfig.floors];
-                          next[idx] = { ...next[idx], unitsCount: Number(e.target.value) || 0 };
-                          setDraftConfig({ ...draftConfig, floors: next });
-                        }}
-                        className="w-full bg-[#0B192C] border border-slate-700 rounded-lg p-2 text-slate-200"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-slate-400 mb-1 text-[10px]">ملاحظات</label>
-                      <input
-                        type="text"
-                        value={floor.notes || ""}
-                        onChange={(e) => {
-                          const next = [...draftConfig.floors];
-                          next[idx] = { ...next[idx], notes: e.target.value };
-                          setDraftConfig({ ...draftConfig, floors: next });
-                        }}
-                        className="w-full bg-[#0B192C] border border-slate-700 rounded-lg p-2 text-slate-200"
-                      />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </form>
+            <SettingsTab
+              draftConfig={draftConfig}
+              setDraftConfig={setDraftConfig}
+              onSaveSettings={handleSaveSettings}
+              onAddFloorRow={handleAddFloorRow}
+            />
           )}
         </div>
       </main>
 
+      {/* المودالات العامة */}
       {deleteTarget && (
         <Modal title="تأكيد الحذف" onClose={() => setDeleteTarget(null)}>
           <div className="space-y-4 text-xs">
@@ -2305,133 +1620,6 @@ function KpiCard({ title, value, subtext, icon, badge, badgeType }) {
         <span className={`text-[10px] px-2 py-0.5 rounded font-bold ${badgeType === "success" ? "bg-emerald-500/10 text-emerald-400" : badgeType === "warning" ? "bg-amber-500/10 text-amber-400" : badgeType === "danger" ? "bg-rose-500/10 text-rose-400" : "bg-slate-800 text-slate-300"}`}>
           {badge}
         </span>
-      </div>
-    </div>
-  );
-}
-
-function KanbanColumn({ title, count, color, children }) {
-  return (
-    <div className={`border rounded-2xl p-4 flex flex-col min-h-[320px] ${color}`}>
-      <div className="flex items-center justify-between mb-4 pb-2 border-b border-slate-800">
-        <h3 className="font-bold text-slate-200 text-xs">{title}</h3>
-        <span className="bg-slate-800 text-slate-300 text-[10px] font-bold px-2 py-0.5 rounded-full">{count}</span>
-      </div>
-      <div className="space-y-3 flex-1">{children}</div>
-    </div>
-  );
-}
-
-function TicketCard({ ticket, canManageTickets, canDelete, onMove, onEvaluate, onApproveClient, onResolveAndInvoice, onDelete }) {
-  const [evalBillingType, setEvalBillingType] = useState(ticket.billingType === "خارج العقد" ? "خارج العقد" : "داخل العقد");
-  const [evalFee, setEvalFee] = useState(ticket.serviceFee ? String(ticket.serviceFee) : "");
-  const [evalTechnician, setEvalTechnician] = useState(
-    ticket.assignedTo && !ticket.assignedTo.includes("بانتظار") ? ticket.assignedTo : "فني الصيانة"
-  );
-
-  const isOutside = ticket.billingType === "خارج العقد";
-  const isWaitingApproval = isOutside && ticket.approvalStatus !== "موافق عليه";
-  const canIssueNow = ticket.status !== "resolved" && ticket.billingType !== "غير محدد" && (!isOutside || ticket.approvalStatus === "موافق عليه");
-
-  return (
-    <div className="bg-[#0B192C] border border-slate-800 p-3.5 rounded-xl space-y-2.5 text-xs">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[10px] font-bold text-[#00D8F6]">{ticket.id} • {ticket.unitId}</span>
-        <div className="flex items-center gap-1.5">
-          <span className={`text-[9px] px-2 py-0.5 rounded font-bold ${ticket.priority === "عاجل" ? "bg-rose-500/20 text-rose-400" : "bg-slate-800 text-slate-300"}`}>
-            {ticket.priority}
-          </span>
-          {canDelete && (
-            <button type="button" onClick={onDelete} className="text-slate-400 hover:text-rose-400 p-0.5 rounded">
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
-          )}
-        </div>
-      </div>
-
-      <p className="font-bold text-slate-100">{ticket.title}</p>
-      <p className="text-[10px] text-slate-400">الفني: {ticket.assignedTo}</p>
-      {ticket.billingType !== "غير محدد" && (
-        <p className="text-[10px] text-slate-300">
-          {ticket.billingType === "داخل العقد"
-            ? `داخل العقد • تكلفة مصنعيات/قطع غيار: ${Number(ticket.serviceFee || 0).toLocaleString()} ج.م (تحصيل من جهة الوديعة)`
-            : `خارج العقد • المبلغ على العميل: ${Number(ticket.serviceFee || 0).toLocaleString()} ج.م (${ticket.approvalStatus})`}
-        </p>
-      )}
-
-      {canManageTickets && ticket.status !== "resolved" && (
-        <div className="bg-[#070F1B] border border-slate-800 rounded-lg p-2.5 space-y-2 text-[10px]">
-          <div className="grid grid-cols-2 gap-1.5">
-            <select value={evalBillingType} onChange={(e) => setEvalBillingType(e.target.value)} className="bg-[#0B192C] border border-slate-700 rounded px-2 py-1 text-slate-200">
-              <option value="داخل العقد">داخل العقد (جهة الوديعة)</option>
-              <option value="خارج العقد">خارج العقد (على العميل)</option>
-            </select>
-            <input type="text" value={evalTechnician} onChange={(e) => setEvalTechnician(e.target.value)} placeholder="الفني" className="bg-[#0B192C] border border-slate-700 rounded px-2 py-1 text-slate-200" />
-          </div>
-          <input
-            type="number"
-            min="0"
-            value={evalFee}
-            onChange={(e) => setEvalFee(e.target.value)}
-            placeholder={evalBillingType === "داخل العقد" ? "تكلفة المصنعيات/القطع (لتحصيلها من جهة الوديعة)" : "مبلغ الصيانة خارج العقد (ج.م)"}
-            className={`w-full bg-[#0B192C] border rounded px-2 py-1 text-slate-200 ${evalBillingType === "خارج العقد" ? "border-amber-500/40" : "border-cyan-500/30"}`}
-          />
-          <div className="flex flex-wrap gap-1.5">
-            <button type="button" onClick={() => onEvaluate({ billingType: evalBillingType, serviceFee: evalFee, assignedTo: evalTechnician })} className="bg-[#00D8F6]/20 text-[#00D8F6] border border-[#00D8F6]/40 px-2.5 py-1 rounded font-bold">
-              حفظ التحديد
-            </button>
-            {isWaitingApproval && (
-              <button type="button" onClick={onApproveClient} className="bg-amber-500/20 text-amber-300 border border-amber-500/40 px-2.5 py-1 rounded font-bold inline-flex items-center gap-1">
-                <ThumbsUp className="w-3 h-3" /> موافقة العميل
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-
-      {canManageTickets && ticket.status !== "resolved" && (
-        <button
-          type="button"
-          disabled={!canIssueNow}
-          onClick={onResolveAndInvoice}
-          className={`w-full py-1.5 rounded-lg text-[10px] font-bold inline-flex items-center justify-center gap-1 ${
-            canIssueNow ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40" : "bg-slate-800/70 text-slate-500 border border-slate-700 cursor-not-allowed"
-          }`}
-        >
-          <FileCheck2 className="w-3.5 h-3.5" />
-          {isOutside ? "حل وإصدار مطالبة للعميل" : "حل وإصدار مطالبة لجهة الوديعة"}
-        </button>
-      )}
-
-      {canManageTickets && (
-        <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between text-[10px]">
-          <span className="text-slate-400">{ticket.date}</span>
-          <div className="flex items-center gap-1">
-            {ticket.status !== "new" && <button type="button" onClick={() => onMove("new")} className="text-slate-400 hover:text-white px-1">جديد</button>}
-            {ticket.status !== "in_progress" && <button type="button" onClick={() => onMove("in_progress")} className="text-amber-400 hover:underline px-1">تنفيذ</button>}
-            {ticket.status !== "resolved" && (
-              <button type="button" disabled={!canIssueNow} onClick={() => onMove("resolved")} className={`px-1 ${canIssueNow ? "text-emerald-400 hover:underline" : "text-slate-600 cursor-not-allowed"}`}>
-                تم الحل
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function Modal({ title, onClose, children }) {
-  return (
-    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-[#0B192C] border border-slate-800 w-full max-w-lg rounded-2xl overflow-hidden shadow-2xl">
-        <div className="p-4 border-b border-slate-800 flex items-center justify-between bg-[#070F1B]">
-          <h3 className="font-bold text-slate-100 text-sm">{title}</h3>
-          <button type="button" onClick={onClose} className="text-slate-400 hover:text-white p-1 rounded-lg">
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-        <div className="p-5">{children}</div>
       </div>
     </div>
   );
