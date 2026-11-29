@@ -8,10 +8,10 @@ import {
   Plus,
   Receipt,
   PiggyBank,
-  FileSpreadsheet,
   Trash2,
-  Calendar,
   Filter,
+  CreditCard,
+  Printer,
 } from "lucide-react";
 
 export default function AccountsTab({
@@ -19,10 +19,19 @@ export default function AccountsTab({
   tickets,
   units,
   expenses,
+  dynamicKpis,
+  filteredInvoices,
+  invoiceFilter,
+  setInvoiceFilter,
   perms,
   onAddExpense,
   onRequestDeleteExpense,
+  onOpenAddInvoiceModal,
+  onPayInvoice,
+  onSelectInvoice,
+  onRequestDeleteInvoice,
 }) {
+  const [subSection, setSubSection] = useState("all"); // all | treasury | billing
   const [showAddExpenseModal, setShowAddExpenseModal] = useState(false);
   const [expenseFilter, setExpenseFilter] = useState("الكل");
 
@@ -36,23 +45,18 @@ export default function AccountsTab({
     relatedTicketId: "",
   });
 
-  // حسابات الخزينة الإيرادات والمصروفات
   const totals = useMemo(() => {
-    // المتحصلات الفعلية من الفواتير المدفوعة
     const totalIncome = invoices
       .filter((inv) => inv.status === "مدفوع")
       .reduce((sum, inv) => sum + (Number(inv.amount) || 0), 0);
 
-    // إجمالي المصروفات التشغيلية
     const totalExpenses = expenses.reduce(
       (sum, exp) => sum + (Number(exp.amount) || 0),
       0
     );
 
-    // رصيد الخزينة الحالي
     const netCash = totalIncome - totalExpenses;
 
-    // إجمالي المطالبات المعلقة على جهة الوديعة
     const depositPending = tickets
       .filter((t) => t.billingType === "داخل العقد" && t.status === "resolved")
       .reduce((sum, t) => sum + (Number(t.serviceFee) || 0), 0);
@@ -89,7 +93,40 @@ export default function AccountsTab({
 
   return (
     <div className="space-y-6">
-      {/* كروت كشف الحساب والمالية */}
+      {/* شريط التنقل الفرعي داخل الحسابات والخزينة */}
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-[#0B192C] p-4 rounded-2xl border border-slate-800">
+        <div>
+          <h2 className="text-lg font-bold text-white flex items-center gap-2">
+            <Wallet className="w-5 h-5 text-[#00D8F6]" /> الحسابات والخزينة
+          </h2>
+          <p className="text-xs text-slate-400">
+            إدارة الخزينة والمصروفات وسجل التحصيل والمطالبات في مكان واحد
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          {[
+            { id: "all", label: "عرض شامل" },
+            { id: "treasury", label: "الخزينة والمصروفات" },
+            { id: "billing", label: "التحصيل والمطالبات" },
+          ].map((btn) => (
+            <button
+              key={btn.id}
+              type="button"
+              onClick={() => setSubSection(btn.id)}
+              className={`px-3 py-1.5 rounded-xl font-bold border transition ${
+                subSection === btn.id
+                  ? "bg-[#00D8F6] text-slate-950 border-[#00D8F6]"
+                  : "bg-[#070F1B] text-slate-300 border-slate-800 hover:border-slate-700"
+              }`}
+            >
+              {btn.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* كروت ملخص الخزينة والمطالبات */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-[#0B192C] p-4 rounded-2xl border border-slate-800 space-y-2">
           <div className="flex items-center justify-between">
@@ -132,122 +169,246 @@ export default function AccountsTab({
 
         <div className="bg-[#0B192C] p-4 rounded-2xl border border-slate-800 space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-xs text-slate-400">مطالبات الوديعة المعلقة</span>
+            <span className="text-xs text-slate-400">مطالبات غير محصلة / الوديعة</span>
             <div className="p-2 bg-amber-500/10 rounded-xl">
               <PiggyBank className="w-5 h-5 text-amber-400" />
             </div>
           </div>
           <p className="text-2xl font-black text-amber-400">
-            {totals.depositPending.toLocaleString()} ج.م
+            {Number(dynamicKpis?.totalPending ?? totals.depositPending).toLocaleString()} ج.م
           </p>
-          <p className="text-[10px] text-slate-400">مستحقة التحصيل من جهة الوديعة</p>
+          <p className="text-[10px] text-slate-400">
+            وديعة معلقة: {totals.depositPending.toLocaleString()} ج.م
+          </p>
         </div>
       </div>
 
-      {/* قسم جدول المصروفات والنفقات */}
-      <div className="bg-[#0B192C] border border-slate-800 rounded-2xl p-4 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-800">
-          <div>
-            <h2 className="text-base font-bold text-white flex items-center gap-2">
-              <Receipt className="w-5 h-5 text-rose-400" /> دفتر المصروفات والنفقات التشغيلية
-            </h2>
-            <p className="text-xs text-slate-400">تسجيل نفقات المول، أجور الفنيين، والخدمات</p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {perms.canManageBilling && (
-              <button
-                type="button"
-                onClick={() => setShowAddExpenseModal(true)}
-                className="bg-gradient-to-r from-rose-500 to-red-600 text-white font-bold px-3 py-1.5 rounded-lg text-xs flex items-center gap-1 hover:brightness-110 transition"
-              >
-                <Plus className="w-3.5 h-3.5" /> تسجيل سند صرف / مصروف
-              </button>
-            )}
-
-            <div className="flex items-center gap-1 bg-[#070F1B] p-1 rounded-lg border border-slate-800">
-              <Filter className="w-3.5 h-3.5 text-slate-400 mr-1" />
-              {["الكل", "صيانة وقطع غيار", "كهرباء ومرافق", "رواتب وأجور", "نظافة وأمن", "عام"].map(
-                (cat) => (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => setExpenseFilter(cat)}
-                    className={`px-2 py-1 rounded text-[10px] font-semibold transition ${
-                      expenseFilter === cat
-                        ? "bg-rose-500 text-white font-bold"
-                        : "text-slate-400 hover:text-slate-200"
-                    }`}
-                  >
-                    {cat}
-                  </button>
-                )
+      {/* قسم التحصيل والمطالبات */}
+      {(subSection === "all" || subSection === "billing") && (
+        <div className="bg-[#0B192C] border border-slate-800 rounded-2xl p-4 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-800">
+            <h3 className="font-bold text-slate-100 text-sm flex items-center gap-2">
+              <CreditCard className="w-4 h-4 text-[#00D8F6]" /> التحصيل والمطالبات والفواتير
+            </h3>
+            <div className="flex flex-wrap items-center gap-2">
+              {perms.canManageBilling && (
+                <button
+                  type="button"
+                  onClick={onOpenAddInvoiceModal}
+                  className="bg-gradient-to-r from-[#00D8F6] to-blue-600 text-slate-950 font-bold px-3 py-1.5 rounded-lg text-xs flex items-center gap-1 hover:brightness-110 transition"
+                >
+                  <Plus className="w-3.5 h-3.5" /> مطالبة / فاتورة جديدة
+                </button>
               )}
+              {[
+                { key: "الكل", label: "الكل" },
+                { key: "قيد الانتظار", label: "مطالبة" },
+                { key: "متأخر", label: "متأخرة" },
+                { key: "مدفوع", label: "محصّل" },
+              ].map((filter) => (
+                <button
+                  key={filter.key}
+                  type="button"
+                  onClick={() => setInvoiceFilter(filter.key)}
+                  className={`px-2.5 py-1 rounded-lg text-xs transition ${
+                    invoiceFilter === filter.key
+                      ? "bg-[#00D8F6] text-slate-950 font-bold"
+                      : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+                  }`}
+                >
+                  {filter.label}
+                </button>
+              ))}
             </div>
           </div>
-        </div>
 
-        {/* جدول المصروفات */}
-        <div className="overflow-x-auto">
-          <table className="w-full text-right text-xs">
-            <thead className="bg-[#070F1B] text-slate-400 border-b border-slate-800">
-              <tr>
-                <th className="p-3">رقم السند</th>
-                <th className="p-3">البيان / النفقات</th>
-                <th className="p-3">التصنيف</th>
-                <th className="p-3">الجهة المستلمة</th>
-                <th className="p-3">المبلغ</th>
-                <th className="p-3">التاريخ</th>
-                <th className="p-3 text-center">إجراء</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/60">
-              {filteredExpenses.length === 0 ? (
+          <div className="overflow-x-auto">
+            <table className="w-full text-right text-xs">
+              <thead className="bg-[#070F1B] text-slate-400 border-b border-slate-800">
                 <tr>
-                  <td colSpan="7" className="p-8 text-center text-slate-500">
-                    لا توجد مصروفات مسجلة في هذا التصنيف.
-                  </td>
+                  <th className="p-3">رقم المرجع</th>
+                  <th className="p-3">الوحدة والطرف / الجهة</th>
+                  <th className="p-3">البيان</th>
+                  <th className="p-3">المبلغ</th>
+                  <th className="p-3">الاستحقاق</th>
+                  <th className="p-3">الحالة</th>
+                  <th className="p-3 text-center">إجراء</th>
                 </tr>
-              ) : (
-                filteredExpenses.map((exp) => (
-                  <tr key={exp.id} className="hover:bg-slate-800/40 transition">
-                    <td className="p-3 font-mono font-semibold text-slate-300">{exp.id}</td>
-                    <td className="p-3 font-bold text-white">
-                      {exp.title}
-                      {exp.relatedUnitId && (
-                        <span className="block text-[10px] text-cyan-400 font-normal">
-                          مرتبط بالوحدة: {exp.relatedUnitId}
-                        </span>
-                      )}
-                    </td>
-                    <td className="p-3">
-                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-800 text-slate-300 border border-slate-700">
-                        {exp.category}
-                      </span>
-                    </td>
-                    <td className="p-3 text-slate-300">{exp.recipient || "-"}</td>
-                    <td className="p-3 font-bold text-rose-400">
-                      {Number(exp.amount).toLocaleString()} ج.م
-                    </td>
-                    <td className="p-3 text-slate-400">{exp.date}</td>
-                    <td className="p-3 text-center">
-                      {perms.canDelete && (
-                        <button
-                          type="button"
-                          onClick={() => onRequestDeleteExpense(exp.id, exp.title)}
-                          className="bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 px-2 py-1 rounded text-[10px] font-bold inline-flex items-center gap-1 transition"
-                        >
-                          <Trash2 className="w-3 h-3" /> حذف
-                        </button>
-                      )}
+              </thead>
+              <tbody className="divide-y divide-slate-800/60">
+                {filteredInvoices.length === 0 ? (
+                  <tr>
+                    <td colSpan="7" className="p-8 text-center text-slate-500">
+                      لا توجد مطالبات أو فواتير مسجلة.
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+                ) : (
+                  filteredInvoices.map((inv) => {
+                    const isPaid = inv.status === "مدفوع";
+                    return (
+                      <tr key={inv.id} className="hover:bg-slate-800/40 transition">
+                        <td className="p-3 font-mono font-semibold text-slate-300">{inv.id}</td>
+                        <td className="p-3 font-bold text-slate-100">
+                          {inv.tenant} ({inv.unitId})
+                        </td>
+                        <td className="p-3 text-slate-300">{inv.type}</td>
+                        <td className="p-3 font-bold text-white">
+                          {Number(inv.amount || 0).toLocaleString()} ج.م
+                        </td>
+                        <td className="p-3 text-slate-400">{inv.dueDate}</td>
+                        <td className="p-3">
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                              isPaid
+                                ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/30"
+                                : "bg-amber-500/10 text-amber-400 border-amber-500/30"
+                            }`}
+                          >
+                            {isPaid ? "محصّل" : inv.status}
+                          </span>
+                        </td>
+                        <td className="p-3 text-center flex items-center justify-center gap-2">
+                          {perms.canManageBilling && !isPaid && (
+                            <button
+                              type="button"
+                              onClick={() => onPayInvoice(inv.id)}
+                              className="bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/30 px-2 py-1 rounded text-[10px] font-bold transition"
+                            >
+                              تحصيل الآن
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => onSelectInvoice(inv)}
+                            className="bg-slate-800 hover:bg-[#00D8F6] hover:text-slate-950 text-slate-200 border border-slate-700 px-2.5 py-1 rounded text-[10px] font-semibold flex items-center gap-1 transition"
+                          >
+                            <Printer className="w-3 h-3" /> {isPaid ? "الإيصال" : "المطالبة"}
+                          </button>
+                          {perms.canDelete && (
+                            <button
+                              type="button"
+                              onClick={() => onRequestDeleteInvoice(inv.id)}
+                              className="bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 px-2 py-1 rounded text-[10px] font-bold inline-flex items-center gap-1 transition"
+                            >
+                              <Trash2 className="w-3 h-3" /> حذف
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
-      </div>
+      )}
+
+      {/* قسم المصروفات والنفقات */}
+      {(subSection === "all" || subSection === "treasury") && (
+        <div className="bg-[#0B192C] border border-slate-800 rounded-2xl p-4 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-800">
+            <div>
+              <h3 className="font-bold text-white text-sm flex items-center gap-2">
+                <Receipt className="w-4 h-4 text-rose-400" /> دفتر المصروفات والنفقات التشغيلية
+              </h3>
+              <p className="text-xs text-slate-400">تسجيل نفقات المول، أجور الفنيين، والخدمات</p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {perms.canManageBilling && (
+                <button
+                  type="button"
+                  onClick={() => setShowAddExpenseModal(true)}
+                  className="bg-gradient-to-r from-rose-500 to-red-600 text-white font-bold px-3 py-1.5 rounded-lg text-xs flex items-center gap-1 hover:brightness-110 transition"
+                >
+                  <Plus className="w-3.5 h-3.5" /> تسجيل سند صرف / مصروف
+                </button>
+              )}
+
+              <div className="flex items-center gap-1 bg-[#070F1B] p-1 rounded-lg border border-slate-800">
+                <Filter className="w-3.5 h-3.5 text-slate-400 mr-1" />
+                {["الكل", "صيانة وقطع غيار", "كهرباء ومرافق", "رواتب وأجور", "نظافة وأمن", "عام"].map(
+                  (cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setExpenseFilter(cat)}
+                      className={`px-2 py-1 rounded text-[10px] font-semibold transition ${
+                        expenseFilter === cat
+                          ? "bg-rose-500 text-white font-bold"
+                          : "text-slate-400 hover:text-slate-200"
+                      }`}
+                    >
+                      {cat}
+                    </button>
+                  )
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-right text-xs">
+              <thead className="bg-[#070F1B] text-slate-400 border-b border-slate-800">
+                <tr>
+                  <th className="p-3">رقم السند</th>
+                  <th className="p-3">البيان / النفقات</th>
+                  <th className="p-3">التصنيف</th>
+                  <th className="p-3">الجهة المستلمة</th>
+                  <th className="p-3">المبلغ</th>
+                  <th className="p-3">التاريخ</th>
+                  <th className="p-3 text-center">إجراء</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60">
+                {filteredExpenses.length === 0 ? (
+                  <tr>
+                    <td colSpan="7" className="p-8 text-center text-slate-500">
+                      لا توجد مصروفات مسجلة في هذا التصنيف.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredExpenses.map((exp) => (
+                    <tr key={exp.id} className="hover:bg-slate-800/40 transition">
+                      <td className="p-3 font-mono font-semibold text-slate-300">{exp.id}</td>
+                      <td className="p-3 font-bold text-white">
+                        {exp.title}
+                        {exp.relatedUnitId && (
+                          <span className="block text-[10px] text-cyan-400 font-normal">
+                            مرتبط بالوحدة: {exp.relatedUnitId}
+                          </span>
+                        )}
+                      </td>
+                      <td className="p-3">
+                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-800 text-slate-300 border border-slate-700">
+                          {exp.category}
+                        </span>
+                      </td>
+                      <td className="p-3 text-slate-300">{exp.recipient || "-"}</td>
+                      <td className="p-3 font-bold text-rose-400">
+                        {Number(exp.amount).toLocaleString()} ج.م
+                      </td>
+                      <td className="p-3 text-slate-400">{exp.date}</td>
+                      <td className="p-3 text-center">
+                        {perms.canDelete && (
+                          <button
+                            type="button"
+                            onClick={() => onRequestDeleteExpense(exp.id, exp.title)}
+                            className="bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 px-2 py-1 rounded text-[10px] font-bold inline-flex items-center gap-1 transition"
+                          >
+                            <Trash2 className="w-3 h-3" /> حذف
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* مودال إضافة مصروف جديد */}
       {showAddExpenseModal && (
