@@ -181,18 +181,25 @@ export default function App() {
     [users, loggedInUserId]
   );
 
-  const handleSelectTab = useCallback((tabName) => {
-    setActiveTab(tabName);
-    setSearchQuery("");
-    if (typeof window !== "undefined") {
-      localStorage.setItem("mms_active_tab", tabName);
-    }
-    if (tabName !== "units") setUnitFilter("الكل");
-    if (tabName !== "accounts") setInvoiceFilter("الكل");
-  }, []);
-
-  const loadFromSupabase = useCallback(async () => {
+  const loadFromSupabase = useCallback(async (syncOnlyOperational = false) => {
     if (!supabase) return;
+
+    if (syncOnlyOperational) {
+      const [unitsRes, invoicesRes, ticketsRes, expensesRes, announcementsRes] = await Promise.all([
+        supabase.from("units").select("*"),
+        supabase.from("invoices").select("*"),
+        supabase.from("tickets").select("*"),
+        supabase.from("expenses").select("*").order("id", { ascending: false }),
+        supabase.from("announcements").select("*").order("id", { ascending: false }),
+      ]);
+
+      if (!unitsRes.error && unitsRes.data) setUnits(unitsRes.data.map(mapUnitFromDb));
+      if (!invoicesRes.error && invoicesRes.data) setInvoices(invoicesRes.data.map(mapInvoiceFromDb));
+      if (!ticketsRes.error && ticketsRes.data) setTickets(ticketsRes.data.map(mapTicketFromDb));
+      if (!expensesRes.error && expensesRes.data) setExpenses(expensesRes.data.map(mapExpenseFromDb));
+      if (!announcementsRes.error && announcementsRes.data) setAnnouncements(announcementsRes.data);
+      return;
+    }
 
     const [settingsRes, unitsRes, invoicesRes, ticketsRes, announcementsRes, usersRes, expensesRes] =
       await Promise.all([
@@ -226,7 +233,7 @@ export default function App() {
       if (normalizedFloors[0]) {
         setNewUnit((prev) => ({
           ...prev,
-          floor: normalizedFloors[0].name,
+          floor: prev.floor || normalizedFloors[0].name,
           id: prev.id || (normalizedFloors[0].code ? `${normalizedFloors[0].code}-` : ""),
         }));
       }
@@ -250,8 +257,22 @@ export default function App() {
     setExpenses(expensesRes?.data ? expensesRes.data.map(mapExpenseFromDb) : []);
   }, []);
 
+  const handleSelectTab = useCallback(
+    (tabName) => {
+      setActiveTab(tabName);
+      setSearchQuery("");
+      if (typeof window !== "undefined") {
+        localStorage.setItem("mms_active_tab", tabName);
+      }
+      if (tabName !== "units") setUnitFilter("الكل");
+      if (tabName !== "accounts") setInvoiceFilter("الكل");
+      loadFromSupabase(true);
+    },
+    [loadFromSupabase]
+  );
+
   useEffect(() => {
-    loadFromSupabase();
+    loadFromSupabase(false);
   }, [loadFromSupabase]);
 
   const handleChangeOwnPassword = async (oldPassword, newPassword) => {
@@ -319,6 +340,7 @@ export default function App() {
       localStorage.setItem("mms_logged_user", target.id);
       localStorage.setItem("mms_active_tab", "overview");
     }
+    loadFromSupabase(true);
   };
 
   const handleLogoutUser = () => {
