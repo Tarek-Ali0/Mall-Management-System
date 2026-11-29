@@ -51,6 +51,26 @@ import MaintenanceTab from "../components/mms/MaintenanceTab";
 import AnnouncementsTab from "../components/mms/AnnouncementsTab";
 import SettingsTab from "../components/mms/SettingsTab";
 
+function getInvoiceBreakdown(inv) {
+  const total = Math.max(0, Number(inv?.amount) || 0);
+  const rawPaid =
+    inv?.paidAmount !== undefined && inv?.paidAmount !== null
+      ? Number(inv.paidAmount) || 0
+      : inv?.status === "مدفوع"
+        ? total
+        : 0;
+  const paid = Math.min(total, Math.max(0, rawPaid));
+  const remaining = Math.max(0, total - paid);
+  const statusLabel =
+    total > 0 && remaining === 0
+      ? "مدفوع"
+      : paid > 0
+        ? "سداد جزئي"
+        : inv?.status || "قيد الانتظار";
+
+  return { total, paid, remaining, statusLabel };
+}
+
 export default function App() {
   const [users, setUsers] = useState(INITIAL_USERS);
   const [selectedUserId, setSelectedUserId] = useState(INITIAL_USERS[0].id);
@@ -427,12 +447,14 @@ export default function App() {
     const occupancyRate =
       totalConfiguredUnits > 0 ? ((occupiedCount / totalConfiguredUnits) * 100).toFixed(1) : 0;
     const totalBilled = invoices.reduce((sum, inv) => sum + (Number(inv.amount) || 0), 0);
-    const totalCollected = invoices
-      .filter((i) => i.status === "مدفوع")
-      .reduce((sum, inv) => sum + (Number(inv.amount) || 0), 0);
-    const totalPending = invoices
-      .filter((i) => i.status !== "مدفوع")
-      .reduce((sum, inv) => sum + (Number(inv.amount) || 0), 0);
+    const totalCollected = invoices.reduce(
+      (sum, inv) => sum + getInvoiceBreakdown(inv).paid,
+      0
+    );
+    const totalPending = invoices.reduce(
+      (sum, inv) => sum + getInvoiceBreakdown(inv).remaining,
+      0
+    );
     const openTicketsCount = tickets.filter((t) => t.status !== "resolved").length;
     const expiringLeasesCount = units.filter(
       (u) =>
@@ -684,7 +706,7 @@ export default function App() {
 
   const handleRequestDeleteUnit = (unit) => {
     const unpaidInvoices = invoices.filter(
-      (inv) => inv.unitId === unit.id && inv.status !== "مدفوع"
+      (inv) => inv.unitId === unit.id && getInvoiceBreakdown(inv).remaining > 0
     );
     const openOrUnpaidTickets = tickets.filter(
       (t) =>
@@ -718,6 +740,7 @@ export default function App() {
       unitId: newInvoice.unitId,
       tenant: matchedUnit ? matchedUnit.tenant : `وحدة ${newInvoice.unitId}`,
       amount: amountNum,
+      paidAmount: newInvoice.status === "مدفوع" ? amountNum : 0,
       type: newInvoice.type.trim() || "إيجار شهري",
       dueDate: newInvoice.dueDate || today,
       status: newInvoice.status,
@@ -739,20 +762,60 @@ export default function App() {
     setShowAddInvoiceModal(false);
   };
 
-  const handlePayInvoice = async (invoiceId) => {
+  const handlePayInvoice = async (invoiceId, paymentAmount) => {
+    const target = invoices.find((inv) => inv.id === invoiceId);
+    if (!target) return;
+
+    const info = getInvoiceBreakdown(target);
+    const requested = Number(paymentAmount);
+    const delta =
+      Number.isFinite(requested) && requested > 0
+        ? Math.min(info.remaining, requested)
+        : info.remaining;
+
+    if (delta <= 0) return;
+
+    const nextPaid = info.paid + delta;
+    const nextRemaining = Math.max(0, info.total - nextPaid);
+    const nextStatus = nextRemaining === 0 ? "مدفوع" : "سداد جزئي";
     const today = new Date().toISOString().split("T")[0];
-    setInvoices((prev) =>
-      prev.map((inv) =>
-        inv.id === invoiceId ? { ...inv, status: "مدفوع", paymentDate: today } : inv
-      )
-    );
+
+    const updatedInvoice = {
+      ...target,
+      paidAmount: nextPaid,
+      status: nextStatus,
+      paymentDate: today,
+    };
+
+    setInvoices((prev) => prev.map((inv) => (inv.id === invoiceId ? updatedInvoice : inv)));
+
     if (supabase) {
-      await supabase
+      const { error } = await supabase
         .from("invoices")
-        .update({ status: "مدفوع", payment_date: today })
+        .update({
+          paid_amount: nextPaid,
+          status: nextStatus,
+          payment_date: today,
+        })
         .eq("id", invoiceId);
+
+      if (error) {
+        await supabase
+          .from("invoices")
+          .update({ status: nextStatus, payment_date: today })
+          .eq("id", invoiceId);
+      }
     }
-    setNoticeMessage(`تم تحصيل المطالبة ${invoiceId} وإدخال المبلغ في الخزينة.`);
+
+    if (nextRemaining > 0) {
+      setNoticeMessage(
+        `تم تحصيل ${delta.toLocaleString()} ج.م كسداد جزئي للمطالبة ${invoiceId}، ومتبقي مديونية ${nextRemaining.toLocaleString()} ج.م.`
+      );
+    } else {
+      setNoticeMessage(
+        `تم تحصيل ${delta.toLocaleString()} ج.م وتسوية المطالبة ${invoiceId} بالكامل في الخزينة.`
+      );
+    }
   };
 
   const handleAddTicket = async (e) => {
@@ -887,6 +950,7 @@ export default function App() {
           unitId: ticket.unitId,
           tenant: partyName,
           amount: feeNum,
+          paidAmount: 0,
           type: `صيانة خارج العقد (${ticket.title} - ${ticket.id})`,
           dueDate: today,
           status: "قيد الانتظار",
@@ -902,6 +966,7 @@ export default function App() {
           unitId: ticket.unitId,
           tenant: depositPartyName,
           amount: feeNum,
+          paidAmount: 0,
           type: `صيانة داخل العقد - مصنعيات وقطع غيار (${ticket.title} - ${ticket.id})`,
           dueDate: today,
           status: "قيد الانتظار",
@@ -1023,7 +1088,8 @@ export default function App() {
         i.tenant.toLowerCase().includes(q) ||
         i.id.toLowerCase().includes(q) ||
         i.unitId.toLowerCase().includes(q);
-      return invoiceFilter === "الكل" ? matchesSearch : matchesSearch && i.status === invoiceFilter;
+      if (invoiceFilter === "الكل") return matchesSearch;
+      return matchesSearch && getInvoiceBreakdown(i).statusLabel === invoiceFilter;
     });
   }, [invoices, searchQuery, invoiceFilter]);
 
@@ -1176,7 +1242,7 @@ export default function App() {
                 label="الحسابات والخزينة"
                 active={activeTab === "accounts"}
                 onClick={() => handleSelectTab("accounts")}
-                badge={invoices.filter((i) => i.status !== "مدفوع").length}
+                badge={invoices.filter((i) => getInvoiceBreakdown(i).remaining > 0).length}
                 badgeColor="bg-amber-500/20 text-amber-400 border-amber-500/30"
               />
             )}
@@ -1958,40 +2024,52 @@ export default function App() {
 
       {showInvoiceModal && selectedInvoice && (
         <Modal title="معاينة الإيصال / المطالبة" onClose={() => setShowInvoiceModal(false)}>
-          <div className="bg-white text-slate-900 p-6 rounded-xl space-y-4 text-right font-sans text-xs">
-            <div className="flex items-center justify-between border-b pb-3">
-              <div>
-                <h3 className="text-lg font-black text-[#0B192C]">
-                  {selectedInvoice.status === "مدفوع" ? "إيصال سداد" : "بيان مطالبة"}
-                </h3>
-                <p className="text-slate-500">{mallConfig.mallName}</p>
+          {(() => {
+            const info = getInvoiceBreakdown(selectedInvoice);
+            return (
+              <div className="bg-white text-slate-900 p-6 rounded-xl space-y-4 text-right font-sans text-xs">
+                <div className="flex items-center justify-between border-b pb-3">
+                  <div>
+                    <h3 className="text-lg font-black text-[#0B192C]">
+                      {info.remaining === 0 && info.total > 0 ? "إيصال سداد" : "بيان مطالبة"}
+                    </h3>
+                    <p className="text-slate-500">{mallConfig.mallName}</p>
+                  </div>
+                  <span className="font-mono font-bold">{selectedInvoice.id}</span>
+                </div>
+                <div className="space-y-1">
+                  <p>
+                    <strong>الوحدة / الجهة:</strong> {selectedInvoice.unitId} —{" "}
+                    {selectedInvoice.tenant}
+                  </p>
+                  <p>
+                    <strong>البيان:</strong> {selectedInvoice.type}
+                  </p>
+                  <p>
+                    <strong>إجمالي المطالبة:</strong> {info.total.toLocaleString()} ج.م
+                  </p>
+                  <p>
+                    <strong>المسدد:</strong> {info.paid.toLocaleString()} ج.م
+                  </p>
+                  <p>
+                    <strong>المديونية المتبقية:</strong> {info.remaining.toLocaleString()} ج.م
+                  </p>
+                  <p>
+                    <strong>الحالة:</strong> {info.statusLabel}
+                  </p>
+                </div>
+                <div className="flex justify-end pt-2">
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="bg-[#0B192C] text-white px-4 py-2 rounded-lg font-bold inline-flex items-center gap-1.5"
+                  >
+                    <Printer className="w-3.5 h-3.5 text-[#00D8F6]" /> طباعة
+                  </button>
+                </div>
               </div>
-              <span className="font-mono font-bold">{selectedInvoice.id}</span>
-            </div>
-            <div className="space-y-1">
-              <p>
-                <strong>الوحدة / الجهة:</strong> {selectedInvoice.unitId} — {selectedInvoice.tenant}
-              </p>
-              <p>
-                <strong>البيان:</strong> {selectedInvoice.type}
-              </p>
-              <p>
-                <strong>المبلغ:</strong> {selectedInvoice.amount.toLocaleString()} ج.م
-              </p>
-              <p>
-                <strong>الحالة:</strong> {selectedInvoice.status}
-              </p>
-            </div>
-            <div className="flex justify-end pt-2">
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="bg-[#0B192C] text-white px-4 py-2 rounded-lg font-bold inline-flex items-center gap-1.5"
-              >
-                <Printer className="w-3.5 h-3.5 text-[#00D8F6]" /> طباعة
-              </button>
-            </div>
-          </div>
+            );
+          })()}
         </Modal>
       )}
 
