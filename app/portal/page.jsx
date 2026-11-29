@@ -1,9 +1,8 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import {
-  Building2,
   Lock,
   LogOut,
   Receipt,
@@ -11,8 +10,6 @@ import {
   BellRing,
   Plus,
   KeyRound,
-  CheckCircle2,
-  ShieldCheck,
 } from "lucide-react";
 import { supabase } from "../../lib/supabaseClient";
 import { mapUnitFromDb, mapInvoiceFromDb, mapTicketFromDb } from "../../lib/mmsData";
@@ -34,6 +31,7 @@ export default function PortalPage() {
   const [showPassModal, setShowPassModal] = useState(false);
   const [oldPass, setOldPass] = useState("");
   const [newPass, setNewPass] = useState("");
+  const [confirmPass, setConfirmPass] = useState("");
   const [passMsg, setPassMsg] = useState("");
 
   const handleLogin = async (e) => {
@@ -107,21 +105,32 @@ export default function PortalPage() {
   const handleChangePortalPassword = async (e) => {
     e.preventDefault();
     const currentExpected = activeUnit.portalPassword || "1234";
+    const trimmedNew = newPass.trim();
+    const trimmedConfirm = confirmPass.trim();
+
     if (oldPass !== currentExpected) {
       setPassMsg("كلمة المرور الحالية غير صحيحة.");
       return;
     }
-    if (!newPass.trim()) return;
+    if (trimmedNew.length < 4) {
+      setPassMsg("كلمة المرور الجديدة يجب أن تكون 4 أحرف على الأقل.");
+      return;
+    }
+    if (trimmedNew !== trimmedConfirm) {
+      setPassMsg("كلمة المرور الجديدة وتأكيدها غير متطابقين.");
+      return;
+    }
 
     await supabase
       .from("units")
-      .update({ portal_password: newPass.trim() })
+      .update({ portal_password: trimmedNew })
       .eq("id", activeUnit.id);
 
-    setActiveUnit({ ...activeUnit, portalPassword: newPass.trim() });
-    setPassMsg("تم تغيير كلمة المرور بنجاح!");
+    setActiveUnit({ ...activeUnit, portalPassword: trimmedNew });
+    setPassMsg("تم تغيير كلمة المرور بنجاح.");
     setOldPass("");
     setNewPass("");
+    setConfirmPass("");
     setTimeout(() => {
       setPassMsg("");
       setShowPassModal(false);
@@ -130,7 +139,10 @@ export default function PortalPage() {
 
   if (!activeUnit) {
     return (
-      <div dir="rtl" className="min-h-screen bg-[#070F1B] text-slate-100 flex items-center justify-center p-4 font-sans">
+      <div
+        dir="rtl"
+        className="min-h-screen bg-[#070F1B] text-slate-100 flex items-center justify-center p-4 font-sans"
+      >
         <div className="bg-[#0B192C] border border-slate-800 rounded-2xl p-6 w-full max-w-md space-y-5 shadow-2xl">
           <div className="flex flex-col items-center border-b border-slate-800 pb-4 gap-3">
             <BrandLogoBlock compact />
@@ -159,7 +171,7 @@ export default function PortalPage() {
                   type="password"
                   value={passwordInput}
                   onChange={(e) => setPasswordInput(e.target.value)}
-                  placeholder="كلمة المرور الخواصة بالبوابة"
+                  placeholder="كلمة المرور الخاصة بالبوابة"
                   className="w-full bg-[#070F1B] border border-slate-700 rounded-xl pr-10 pl-3 py-3 text-slate-100 focus:outline-none focus:border-[#00D8F6]"
                 />
               </div>
@@ -186,7 +198,10 @@ export default function PortalPage() {
   }
 
   return (
-    <div dir="rtl" className="min-h-screen bg-[#070F1B] text-slate-100 p-4 sm:p-6 lg:p-8 font-sans space-y-6">
+    <div
+      dir="rtl"
+      className="min-h-screen bg-[#070F1B] text-slate-100 p-4 sm:p-6 lg:p-8 font-sans space-y-6"
+    >
       <header className="bg-[#0B192C] border border-slate-800 rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
         <div>
           <span className="text-xs text-[#00D8F6] font-bold">بوابة الخدمات</span>
@@ -201,7 +216,10 @@ export default function PortalPage() {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => setShowPassModal(true)}
+            onClick={() => {
+              setPassMsg("");
+              setShowPassModal(true);
+            }}
             className="bg-slate-800 hover:bg-slate-700 text-[#00D8F6] border border-slate-700 px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition"
           >
             <KeyRound className="w-4 h-4" /> تغيير كلمة المرور
@@ -216,7 +234,6 @@ export default function PortalPage() {
         </div>
       </header>
 
-      {/* قسم كروت ومحتويات البوابة */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         <div className="bg-[#0B192C] border border-slate-800 rounded-2xl p-5 space-y-3">
           <h3 className="font-bold text-white text-sm flex items-center gap-2">
@@ -227,14 +244,21 @@ export default function PortalPage() {
               <p className="text-xs text-slate-500">لا توجد مطالبات حالية.</p>
             ) : (
               unitInvoices.map((inv) => (
-                <div key={inv.id} className="bg-[#070F1B] p-3 rounded-xl border border-slate-800 flex justify-between text-xs">
+                <div
+                  key={inv.id}
+                  className="bg-[#070F1B] p-3 rounded-xl border border-slate-800 flex justify-between text-xs"
+                >
                   <div>
                     <p className="font-bold text-slate-200">{inv.type}</p>
                     <p className="text-[10px] text-slate-400">الاستحقاق: {inv.dueDate}</p>
                   </div>
                   <div className="text-left">
                     <p className="font-bold text-white">{inv.amount.toLocaleString()} ج.م</p>
-                    <span className={`text-[10px] ${inv.status === "مدفوع" ? "text-emerald-400" : "text-amber-400"}`}>
+                    <span
+                      className={`text-[10px] ${
+                        inv.status === "مدفوع" ? "text-emerald-400" : "text-amber-400"
+                      }`}
+                    >
                       {inv.status}
                     </span>
                   </div>
@@ -262,9 +286,14 @@ export default function PortalPage() {
               <p className="text-xs text-slate-500">لا توجد بلاغات صيانة.</p>
             ) : (
               unitTickets.map((tck) => (
-                <div key={tck.id} className="bg-[#070F1B] p-3 rounded-xl border border-slate-800 text-xs space-y-1">
+                <div
+                  key={tck.id}
+                  className="bg-[#070F1B] p-3 rounded-xl border border-slate-800 text-xs space-y-1"
+                >
                   <p className="font-bold text-slate-200">{tck.title}</p>
-                  <p className="text-[10px] text-slate-400">التصنيف: {tck.category} • الحالة: {tck.status}</p>
+                  <p className="text-[10px] text-slate-400">
+                    التصنيف: {tck.category} • الحالة: {tck.status}
+                  </p>
                 </div>
               ))
             )}
@@ -280,7 +309,10 @@ export default function PortalPage() {
               <p className="text-xs text-slate-500">لا توجد تنبيهات عامة.</p>
             ) : (
               announcements.map((anc) => (
-                <div key={anc.id} className="bg-[#070F1B] p-3 rounded-xl border border-slate-800 text-xs space-y-1">
+                <div
+                  key={anc.id}
+                  className="bg-[#070F1B] p-3 rounded-xl border border-slate-800 text-xs space-y-1"
+                >
                   <p className="font-bold text-[#00D8F6]">{anc.title}</p>
                   <p className="text-slate-300 text-[11px]">{anc.content}</p>
                 </div>
@@ -290,7 +322,6 @@ export default function PortalPage() {
         </div>
       </div>
 
-      {/* مودال تقديم بلاغ صيانة جديد */}
       {showAddTicketModal && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-[#0B192C] border border-slate-800 w-full max-w-md rounded-2xl p-5 space-y-4 text-xs">
@@ -328,7 +359,10 @@ export default function PortalPage() {
                 >
                   إلغاء
                 </button>
-                <button type="submit" className="bg-[#00D8F6] text-slate-950 font-bold px-5 py-2 rounded-xl">
+                <button
+                  type="submit"
+                  className="bg-[#00D8F6] text-slate-950 font-bold px-5 py-2 rounded-xl"
+                >
                   إرسال البلاغ
                 </button>
               </div>
@@ -337,7 +371,6 @@ export default function PortalPage() {
         </div>
       )}
 
-      {/* مودال تغيير كلمة مرور البوابة للمستأجر/المالك */}
       {showPassModal && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-[#0B192C] border border-slate-800 w-full max-w-md rounded-2xl p-5 space-y-4 text-xs">
@@ -351,7 +384,10 @@ export default function PortalPage() {
                   required
                   type="password"
                   value={oldPass}
-                  onChange={(e) => setOldPass(e.target.value)}
+                  onChange={(e) => {
+                    setOldPass(e.target.value);
+                    setPassMsg("");
+                  }}
                   className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
                 />
               </div>
@@ -361,13 +397,33 @@ export default function PortalPage() {
                   required
                   type="password"
                   value={newPass}
-                  onChange={(e) => setNewPass(e.target.value)}
+                  onChange={(e) => {
+                    setNewPass(e.target.value);
+                    setPassMsg("");
+                  }}
+                  className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
+                />
+              </div>
+              <div>
+                <label className="block text-slate-400 mb-1">تأكيد كلمة المرور الجديدة</label>
+                <input
+                  required
+                  type="password"
+                  value={confirmPass}
+                  onChange={(e) => {
+                    setConfirmPass(e.target.value);
+                    setPassMsg("");
+                  }}
                   className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
                 />
               </div>
 
               {passMsg && (
-                <p className={`text-xs font-bold ${passMsg.includes("بنجاح") ? "text-emerald-400" : "text-rose-400"}`}>
+                <p
+                  className={`text-xs font-bold ${
+                    passMsg.includes("بنجاح") ? "text-emerald-400" : "text-rose-400"
+                  }`}
+                >
                   {passMsg}
                 </p>
               )}
@@ -380,7 +436,10 @@ export default function PortalPage() {
                 >
                   إلغاء
                 </button>
-                <button type="submit" className="bg-[#00D8F6] text-slate-950 font-bold px-5 py-2 rounded-xl">
+                <button
+                  type="submit"
+                  className="bg-[#00D8F6] text-slate-950 font-bold px-5 py-2 rounded-xl"
+                >
                   حفظ كلمة المرور
                 </button>
               </div>
