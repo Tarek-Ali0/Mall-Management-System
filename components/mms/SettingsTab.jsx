@@ -20,33 +20,61 @@ export default function SettingsTab({
   onChangeOwnPassword,
   onChangeUserPassword,
 }) {
-  const [section, setSection] = useState("all"); // all | mall | users | my_profile
+  const [section, setSection] = useState("all"); // all | my_profile | mall | users
   const [myOldPass, setMyOldPass] = useState("");
   const [myNewPass, setMyNewPass] = useState("");
+  const [myConfirmPass, setMyConfirmPass] = useState("");
   const [myPassStatus, setMyPassStatus] = useState("");
 
   const [editingPassUserId, setEditingPassUserId] = useState(null);
   const [tempUserPass, setTempUserPass] = useState("");
+  const [tempUserConfirmPass, setTempUserConfirmPass] = useState("");
+  const [userPassError, setUserPassError] = useState("");
 
   const handleMyPasswordSubmit = async (e) => {
     e.preventDefault();
-    if (!myNewPass.trim()) return;
-    const success = await onChangeOwnPassword(myOldPass, myNewPass.trim());
+    const trimmedNew = myNewPass.trim();
+    const trimmedConfirm = myConfirmPass.trim();
+
+    if (trimmedNew.length < 4) {
+      setMyPassStatus("كلمة المرور الجديدة يجب أن تكون 4 أحرف على الأقل.");
+      return;
+    }
+    if (trimmedNew !== trimmedConfirm) {
+      setMyPassStatus("كلمة المرور الجديدة وتأكيدها غير متطابقين.");
+      return;
+    }
+
+    const success = await onChangeOwnPassword(myOldPass, trimmedNew);
     if (success) {
-      setMyPassStatus("تم تغيير كلمة المرور بنجاح!");
+      setMyPassStatus("تم تغيير كلمة المرور بنجاح.");
       setMyOldPass("");
       setMyNewPass("");
+      setMyConfirmPass("");
       setTimeout(() => setMyPassStatus(""), 3000);
     } else {
-      setMyPassStatus("كلمة المرور القديمة غير صحيحة.");
+      setMyPassStatus("كلمة المرور الحالية غير صحيحة.");
     }
   };
 
   const handleSaveUserPassword = async (userId) => {
-    if (!tempUserPass.trim()) return;
-    await onChangeUserPassword(userId, tempUserPass.trim());
+    const trimmedNew = tempUserPass.trim();
+    const trimmedConfirm = tempUserConfirmPass.trim();
+
+    if (trimmedNew.length < 4) {
+      setUserPassError("4 أحرف على الأقل");
+      return;
+    }
+    if (trimmedNew !== trimmedConfirm) {
+      setUserPassError("غير متطابقة");
+      return;
+    }
+
+    await onChangeUserPassword(userId, trimmedNew);
     setEditingPassUserId(null);
     setTempUserPass("");
+    setTempUserConfirmPass("");
+    setUserPassError("");
   };
 
   return (
@@ -57,7 +85,7 @@ export default function SettingsTab({
             <Settings className="w-5 h-5 text-[#00D8F6]" /> الإعدادات وإدارة النظام
           </h2>
           <p className="text-xs text-slate-400">
-            إعدادات المول للأدوار والمستخدمين، وتغيير كلمات المرور والأمان
+            إعدادات المول والأدوار والمستخدمين، وتغيير كلمات المرور والأمان
           </p>
         </div>
 
@@ -101,7 +129,10 @@ export default function SettingsTab({
                 required
                 type="password"
                 value={myOldPass}
-                onChange={(e) => setMyOldPass(e.target.value)}
+                onChange={(e) => {
+                  setMyOldPass(e.target.value);
+                  setMyPassStatus("");
+                }}
                 className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
               />
             </div>
@@ -111,13 +142,33 @@ export default function SettingsTab({
                 required
                 type="password"
                 value={myNewPass}
-                onChange={(e) => setMyNewPass(e.target.value)}
+                onChange={(e) => {
+                  setMyNewPass(e.target.value);
+                  setMyPassStatus("");
+                }}
+                className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
+              />
+            </div>
+            <div>
+              <label className="block text-slate-400 mb-1 font-semibold">تأكيد كلمة المرور الجديدة</label>
+              <input
+                required
+                type="password"
+                value={myConfirmPass}
+                onChange={(e) => {
+                  setMyConfirmPass(e.target.value);
+                  setMyPassStatus("");
+                }}
                 className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
               />
             </div>
 
             {myPassStatus && (
-              <p className={`text-xs font-bold ${myPassStatus.includes("بنجاح") ? "text-emerald-400" : "text-rose-400"}`}>
+              <p
+                className={`text-xs font-bold ${
+                  myPassStatus.includes("بنجاح") ? "text-emerald-400" : "text-rose-400"
+                }`}
+              >
                 {myPassStatus}
               </p>
             )}
@@ -290,7 +341,7 @@ export default function SettingsTab({
                 />
               </div>
               <div>
-                <label className="block text-slate-400 mb-1 font-semibold">كلمة المرور הראשية</label>
+                <label className="block text-slate-400 mb-1 font-semibold">كلمة المرور الرئيسية</label>
                 <input
                   required
                   type="text"
@@ -359,21 +410,34 @@ export default function SettingsTab({
             <div className="space-y-3">
               {users.map((u) => (
                 <div key={u.id} className="bg-[#070F1B] border border-slate-800 rounded-xl p-3.5 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <p className="font-bold text-white text-sm">{u.name}</p>
                       <p className="text-[10px] text-slate-400">{u.roleTitle}</p>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       {editingPassUserId === u.id ? (
-                        <div className="flex items-center gap-1">
+                        <div className="flex flex-wrap items-center gap-1">
                           <input
                             type="text"
                             value={tempUserPass}
-                            onChange={(e) => setTempUserPass(e.target.value)}
+                            onChange={(e) => {
+                              setTempUserPass(e.target.value);
+                              setUserPassError("");
+                            }}
                             placeholder="كلمة جديدة"
                             className="w-24 bg-[#0B192C] border border-[#00D8F6] rounded px-2 py-0.5 text-[10px] text-white"
+                          />
+                          <input
+                            type="text"
+                            value={tempUserConfirmPass}
+                            onChange={(e) => {
+                              setTempUserConfirmPass(e.target.value);
+                              setUserPassError("");
+                            }}
+                            placeholder="تأكيدها"
+                            className="w-24 bg-[#0B192C] border border-slate-600 rounded px-2 py-0.5 text-[10px] text-white"
                           />
                           <button
                             type="button"
@@ -382,13 +446,30 @@ export default function SettingsTab({
                           >
                             <Check className="w-3 h-3" />
                           </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingPassUserId(null);
+                              setTempUserPass("");
+                              setTempUserConfirmPass("");
+                              setUserPassError("");
+                            }}
+                            className="bg-slate-800 text-slate-300 px-2 py-0.5 rounded text-[10px]"
+                          >
+                            ✕
+                          </button>
+                          {userPassError && (
+                            <span className="text-[10px] text-rose-400 font-bold">{userPassError}</span>
+                          )}
                         </div>
                       ) : (
                         <button
                           type="button"
                           onClick={() => {
                             setEditingPassUserId(u.id);
-                            setTempUserPass(u.password || "");
+                            setTempUserPass("");
+                            setTempUserConfirmPass("");
+                            setUserPassError("");
                           }}
                           className="bg-slate-800 hover:bg-slate-700 text-[#00D8F6] border border-slate-700 px-2 py-1 rounded text-[10px] font-bold inline-flex items-center gap-1"
                         >
