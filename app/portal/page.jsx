@@ -14,7 +14,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { supabase } from "../../lib/supabaseClient";
-import { mapUnitFromDb, mapInvoiceFromDb, mapTicketFromDb } from "../../lib/mmsData";
+import { mapUnitFromDb, mapInvoiceFromDb, mapTicketFromDb, mapInvoiceToDb } from "../../lib/mmsData";
 import BrandLogoBlock from "../../components/mms/BrandLogoBlock";
 
 const PORTAL_SESSION_KEY = "mms_portal_unit_id";
@@ -184,34 +184,66 @@ export default function PortalPage() {
   };
 
   const handleApproveExternalMaintenance = async (ticket) => {
-    if (!ticket?.id) return;
+    if (!ticket?.id || !activeUnit) return;
     setApprovingTicketId(ticket.id);
 
-    const patchDb = {
+    const feeNum = Number(ticket.serviceFee) || 0;
+    const today = new Date().toISOString().split("T")[0];
+    const generatedInvoiceId = `INV-MNT-${ticket.id}-${Math.floor(10 + Math.random() * 89)}`;
+
+    // 1. تحديث حالة البلاغ في قاعدة البيانات
+    const patchTicketDb = {
       approval_status: "موافق عليه",
-      payment_status: "بانتظار إتمام الإصلاح وإصدار المطالبة",
+      payment_status: "مطالبة قائمة بانتظار التحصيل",
       status: "in_progress",
       assigned_to:
         ticket.assignedTo && !ticket.assignedTo.includes("بانتظار")
           ? ticket.assignedTo
           : "فني الصيانة (تم التوجيه بعد موافقة العميل)",
+      invoice_issued: feeNum > 0,
+      invoice_id: feeNum > 0 ? generatedInvoiceId : null,
     };
 
-    await supabase.from("tickets").update(patchDb).eq("id", ticket.id);
+    await supabase.from("tickets").update(patchTicketDb).eq("id", ticket.id);
 
+    // 2. إنشاء المطالبة تلقائياً وتخزينها في قاعدة البيانات لو توجد تكلفة
+    let newInvoiceObj = null;
+    if (feeNum > 0) {
+      newInvoiceObj = {
+        id: generatedInvoiceId,
+        unitId: activeUnit.id,
+        tenant: `${activeUnit.tenant} (وحدة ${activeUnit.id})`,
+        amount: feeNum,
+        paidAmount: 0,
+        type: `صيانة خارج العقد (${ticket.title} - ${ticket.id})`,
+        dueDate: today,
+        status: "قيد الانتظار",
+        paymentDate: "-",
+      };
+
+      await supabase.from("invoices").upsert(mapInvoiceToDb(newInvoiceObj));
+    }
+
+    // 3. تحديث الـ State المحلية بالبوابة
     setUnitTickets((prev) =>
       prev.map((item) =>
         item.id === ticket.id
           ? {
               ...item,
-              approvalStatus: patchDb.approval_status,
-              paymentStatus: patchDb.payment_status,
-              status: patchDb.status,
-              assignedTo: patchDb.assigned_to,
+              approvalStatus: patchTicketDb.approval_status,
+              paymentStatus: patchTicketDb.payment_status,
+              status: patchTicketDb.status,
+              assignedTo: patchTicketDb.assigned_to,
+              invoiceIssued: patchTicketDb.invoice_issued,
+              invoiceId: patchTicketDb.invoice_id,
             }
           : item
       )
     );
+
+    if (newInvoiceObj) {
+      setUnitInvoices((prev) => [newInvoiceObj, ...prev]);
+    }
 
     setApprovingTicketId("");
   };
@@ -371,11 +403,12 @@ export default function PortalPage() {
       </header>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        {/* المطالبات والفواتير */}
         <div className="bg-[#0B192C] border border-slate-800 rounded-2xl p-5 space-y-3">
           <h3 className="font-bold text-white text-sm flex items-center gap-2">
             <Receipt className="w-4 h-4 text-[#00D8F6]" /> المطالبات والفواتير
           </h3>
-          <div className="space-y-2 max-h-72 overflow-y-auto">
+          <div className="space-y-2.5 max-h-[420px] overflow-y-auto pl-1 scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-slate-900">
             {unitInvoices.length === 0 ? (
               <p className="text-xs text-slate-500">لا توجد مطالبات حالية.</p>
             ) : (
@@ -430,6 +463,7 @@ export default function PortalPage() {
           </div>
         </div>
 
+        {/* بلاغات الصيانة */}
         <div className="bg-[#0B192C] border border-slate-800 rounded-2xl p-5 space-y-3">
           <div className="flex items-center justify-between">
             <h3 className="font-bold text-white text-sm flex items-center gap-2">
@@ -444,7 +478,7 @@ export default function PortalPage() {
             </button>
           </div>
 
-          <div className="space-y-2.5 max-h-72 overflow-y-auto">
+          <div className="space-y-3 max-h-[420px] overflow-y-auto pl-1 scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-slate-900">
             {unitTickets.length === 0 ? (
               <p className="text-xs text-slate-500">لا توجد بلاغات صيانة.</p>
             ) : (
@@ -458,7 +492,7 @@ export default function PortalPage() {
                 return (
                   <div
                     key={tck.id}
-                    className="bg-[#070F1B] p-3 rounded-xl border border-slate-800 text-xs space-y-2"
+                    className="bg-[#070F1B] p-3.5 rounded-xl border border-slate-800 text-xs space-y-2.5"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <p className="font-bold text-slate-200">{tck.title}</p>
@@ -480,7 +514,7 @@ export default function PortalPage() {
                     </p>
 
                     {isExternal && feeAmount > 0 && (
-                      <div className="bg-[#0B192C] border border-amber-500/30 rounded-lg p-2.5 space-y-2">
+                      <div className="bg-[#0B192C] border border-amber-500/30 rounded-xl p-3 space-y-2">
                         <div className="flex items-center justify-between text-[11px]">
                           <span className="text-slate-300">القيمة المقدرة للصيانة (خارج العقد):</span>
                           <span className="font-black text-amber-300">
@@ -491,24 +525,28 @@ export default function PortalPage() {
                           حالة الاعتماد: {tck.approvalStatus || "بانتظار موافقة العميل"}
                         </p>
 
-                        {needsClientApproval && (
+                        {needsClientApproval ? (
                           <button
                             type="button"
                             disabled={approvingTicketId === tck.id}
                             onClick={() => handleApproveExternalMaintenance(tck)}
-                            className="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold py-1.5 px-3 rounded-lg text-[11px] flex items-center justify-center gap-1.5 transition disabled:opacity-60"
+                            className="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold py-2 px-3 rounded-lg text-[11px] flex items-center justify-center gap-1.5 transition disabled:opacity-60"
                           >
                             <CheckCircle2 className="w-3.5 h-3.5" />
                             {approvingTicketId === tck.id
-                              ? "جاري تسجيل الموافقة..."
-                              : `الموافقة على قيمة الصيانة (${feeAmount.toLocaleString()} ج.م)`}
+                              ? "جاري تسجيل الموافقة وإصدار المطالبة..."
+                              : `الموافقة على قيمة الصيانة وإصدار المطالبة (${feeAmount.toLocaleString()} ج.م)`}
                           </button>
+                        ) : (
+                          <p className="text-[10px] text-emerald-400 font-semibold flex items-center gap-1">
+                            <CheckCircle2 className="w-3 h-3" /> تم اعتماد التكلفة وإصدار المطالبة بنجاح
+                          </p>
                         )}
                       </div>
                     )}
 
                     {isInside && (
-                      <p className="text-[10px] text-sky-300">
+                      <p className="text-[10px] text-sky-300 bg-[#0B192C] p-2 rounded-lg border border-sky-500/20">
                         صيانة داخل العقد — تتحملها شركة التشغيل (لا تتطلب موافقة مالية من العميل).
                       </p>
                     )}
@@ -519,11 +557,12 @@ export default function PortalPage() {
           </div>
         </div>
 
+        {/* الإعلانات والتنبيهات */}
         <div className="bg-[#0B192C] border border-slate-800 rounded-2xl p-5 space-y-3 md:col-span-2 lg:col-span-1">
           <h3 className="font-bold text-white text-sm flex items-center gap-2">
             <BellRing className="w-4 h-4 text-rose-400" /> الإعلانات والتنبيهات
           </h3>
-          <div className="space-y-2 max-h-72 overflow-y-auto">
+          <div className="space-y-2.5 max-h-[420px] overflow-y-auto pl-1 scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-slate-900">
             {announcements.length === 0 ? (
               <p className="text-xs text-slate-500">لا توجد تنبيهات عامة.</p>
             ) : (
