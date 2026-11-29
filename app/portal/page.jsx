@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import {
   Lock,
@@ -10,15 +10,23 @@ import {
   BellRing,
   Plus,
   KeyRound,
+  CheckCircle2,
+  RefreshCw,
 } from "lucide-react";
 import { supabase } from "../../lib/supabaseClient";
 import { mapUnitFromDb, mapInvoiceFromDb, mapTicketFromDb } from "../../lib/mmsData";
 import BrandLogoBlock from "../../components/mms/BrandLogoBlock";
 
+const PORTAL_SESSION_KEY = "mms_portal_unit_id";
+
 export default function PortalPage() {
   const [unitIdInput, setUnitIdInput] = useState("");
   const [passwordInput, setPasswordInput] = useState("");
   const [loginError, setLoginError] = useState("");
+
+  const [sessionReady, setSessionReady] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [approvingTicketId, setApprovingTicketId] = useState("");
 
   const [activeUnit, setActiveUnit] = useState(null);
   const [unitInvoices, setUnitInvoices] = useState([]);
@@ -34,11 +42,77 @@ export default function PortalPage() {
   const [confirmPass, setConfirmPass] = useState("");
   const [passMsg, setPassMsg] = useState("");
 
+  const fetchUnitPortalData = useCallback(async (unitId) => {
+    const cleanId = String(unitId || "").trim();
+    if (!cleanId) return null;
+
+    const { data: unitData, error } = await supabase
+      .from("units")
+      .select("*")
+      .eq("id", cleanId)
+      .maybeSingle();
+
+    if (error || !unitData) return null;
+
+    const unit = mapUnitFromDb(unitData);
+
+    const [invRes, tckRes, annRes] = await Promise.all([
+      supabase.from("invoices").select("*").eq("unit_id", unit.id),
+      supabase.from("tickets").select("*").eq("unit_id", unit.id),
+      supabase.from("announcements").select("*").order("id", { ascending: false }),
+    ]);
+
+    setActiveUnit(unit);
+    setUnitInvoices(invRes.data ? invRes.data.map(mapInvoiceFromDb) : []);
+    setUnitTickets(tckRes.data ? tckRes.data.map(mapTicketFromDb) : []);
+    setAnnouncements(annRes.data || []);
+
+    return unit;
+  }, []);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    const restoreSession = async () => {
+      if (typeof window === "undefined") {
+        if (isMounted) setSessionReady(true);
+        return;
+      }
+
+      const savedUnitId = localStorage.getItem(PORTAL_SESSION_KEY);
+      if (!savedUnitId) {
+        if (isMounted) setSessionReady(true);
+        return;
+      }
+
+      const restoredUnit = await fetchUnitPortalData(savedUnitId);
+      if (!restoredUnit && isMounted) {
+        localStorage.removeItem(PORTAL_SESSION_KEY);
+      }
+
+      if (isMounted) setSessionReady(true);
+    };
+
+    restoreSession();
+
+    return () => {
+      isMounted = false;
+    };
+  }, [fetchUnitPortalData]);
+
+  const handleRefreshPortal = async () => {
+    if (!activeUnit?.id) return;
+    setIsRefreshing(true);
+    await fetchUnitPortalData(activeUnit.id);
+    setIsRefreshing(false);
+  };
+
   const handleLogin = async (e) => {
     e.preventDefault();
     setLoginError("");
 
-    if (!unitIdInput.trim()) {
+    const cleanUnitId = unitIdInput.trim();
+    if (!cleanUnitId) {
       setLoginError("يرجى إدخال رقم الوحدة.");
       return;
     }
@@ -46,7 +120,7 @@ export default function PortalPage() {
     const { data: unitData, error } = await supabase
       .from("units")
       .select("*")
-      .eq("id", unitIdInput.trim())
+      .eq("id", cleanUnitId)
       .maybeSingle();
 
     if (error || !unitData) {
@@ -62,22 +136,29 @@ export default function PortalPage() {
       return;
     }
 
-    setActiveUnit(unit);
+    if (typeof window !== "undefined") {
+      localStorage.setItem(PORTAL_SESSION_KEY, unit.id);
+    }
 
-    const [invRes, tckRes, annRes] = await Promise.all([
-      supabase.from("invoices").select("*").eq("unit_id", unit.id),
-      supabase.from("tickets").select("*").eq("unit_id", unit.id),
-      supabase.from("announcements").select("*").order("id", { ascending: false }),
-    ]);
+    setPasswordInput("");
+    await fetchUnitPortalData(unit.id);
+  };
 
-    setUnitInvoices(invRes.data ? invRes.data.map(mapInvoiceFromDb) : []);
-    setUnitTickets(tckRes.data ? tckRes.data.map(mapTicketFromDb) : []);
-    setAnnouncements(annRes.data || []);
+  const handleLogout = () => {
+    if (typeof window !== "undefined") {
+      localStorage.removeItem(PORTAL_SESSION_KEY);
+    }
+    setActiveUnit(null);
+    setUnitInvoices([]);
+    setUnitTickets([]);
+    setAnnouncements([]);
+    setPasswordInput("");
+    setLoginError("");
   };
 
   const handleCreateTicket = async (e) => {
     e.preventDefault();
-    if (!newTicket.title.trim()) return;
+    if (!newTicket.title.trim() || !activeUnit) return;
 
     const tck = {
       id: `TCK-PORTAL-${Math.floor(100 + Math.random() * 899)}`,
@@ -102,8 +183,43 @@ export default function PortalPage() {
     setNewTicket({ title: "", category: "تكييف" });
   };
 
+  const handleApproveExternalMaintenance = async (ticket) => {
+    if (!ticket?.id) return;
+    setApprovingTicketId(ticket.id);
+
+    const patchDb = {
+      approval_status: "موافق عليه",
+      payment_status: "بانتظار إتمام الإصلاح وإصدار المطالبة",
+      status: "in_progress",
+      assigned_to:
+        ticket.assignedTo && !ticket.assignedTo.includes("بانتظار")
+          ? ticket.assignedTo
+          : "فني الصيانة (تم التوجيه بعد موافقة العميل)",
+    };
+
+    await supabase.from("tickets").update(patchDb).eq("id", ticket.id);
+
+    setUnitTickets((prev) =>
+      prev.map((item) =>
+        item.id === ticket.id
+          ? {
+              ...item,
+              approvalStatus: patchDb.approval_status,
+              paymentStatus: patchDb.payment_status,
+              status: patchDb.status,
+              assignedTo: patchDb.assigned_to,
+            }
+          : item
+      )
+    );
+
+    setApprovingTicketId("");
+  };
+
   const handleChangePortalPassword = async (e) => {
     e.preventDefault();
+    if (!activeUnit) return;
+
     const currentExpected = activeUnit.portalPassword || "1234";
     const trimmedNew = newPass.trim();
     const trimmedConfirm = confirmPass.trim();
@@ -137,6 +253,17 @@ export default function PortalPage() {
     }, 1500);
   };
 
+  if (!sessionReady) {
+    return (
+      <div
+        dir="rtl"
+        className="min-h-screen bg-[#070F1B] text-slate-400 flex items-center justify-center p-4 text-xs font-sans"
+      >
+        جاري التحقق من جلسة البوابة...
+      </div>
+    );
+  }
+
   if (!activeUnit) {
     return (
       <div
@@ -155,7 +282,7 @@ export default function PortalPage() {
               <input
                 required
                 type="text"
-                placeholder="مثال: G-01 أو DX-02"
+                placeholder="مثال: G-01 أو F1-26"
                 value={unitIdInput}
                 onChange={(e) => setUnitIdInput(e.target.value)}
                 className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-3 text-slate-100 focus:outline-none focus:border-[#00D8F6]"
@@ -213,7 +340,16 @@ export default function PortalPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleRefreshPortal}
+            disabled={isRefreshing}
+            className="bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition disabled:opacity-60"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 text-[#00D8F6] ${isRefreshing ? "animate-spin" : ""}`} />
+            {isRefreshing ? "جاري التحديث..." : "تحديث البيانات"}
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -226,7 +362,7 @@ export default function PortalPage() {
           </button>
           <button
             type="button"
-            onClick={() => setActiveUnit(null)}
+            onClick={handleLogout}
             className="bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition"
           >
             <LogOut className="w-4 h-4" /> خروج
@@ -239,31 +375,57 @@ export default function PortalPage() {
           <h3 className="font-bold text-white text-sm flex items-center gap-2">
             <Receipt className="w-4 h-4 text-[#00D8F6]" /> المطالبات والفواتير
           </h3>
-          <div className="space-y-2 max-h-60 overflow-y-auto">
+          <div className="space-y-2 max-h-72 overflow-y-auto">
             {unitInvoices.length === 0 ? (
               <p className="text-xs text-slate-500">لا توجد مطالبات حالية.</p>
             ) : (
-              unitInvoices.map((inv) => (
-                <div
-                  key={inv.id}
-                  className="bg-[#070F1B] p-3 rounded-xl border border-slate-800 flex justify-between text-xs"
-                >
-                  <div>
-                    <p className="font-bold text-slate-200">{inv.type}</p>
-                    <p className="text-[10px] text-slate-400">الاستحقاق: {inv.dueDate}</p>
+              unitInvoices.map((inv) => {
+                const total = Number(inv.amount) || 0;
+                const paid =
+                  inv.paidAmount !== undefined && inv.paidAmount !== null
+                    ? Number(inv.paidAmount) || 0
+                    : inv.status === "مدفوع"
+                      ? total
+                      : 0;
+                const remaining = Math.max(0, total - paid);
+                const label =
+                  total > 0 && remaining === 0
+                    ? "مدفوع"
+                    : paid > 0
+                      ? "سداد جزئي"
+                      : inv.status || "قيد الانتظار";
+
+                return (
+                  <div
+                    key={inv.id}
+                    className="bg-[#070F1B] p-3 rounded-xl border border-slate-800 flex justify-between text-xs"
+                  >
+                    <div>
+                      <p className="font-bold text-slate-200">{inv.type}</p>
+                      <p className="text-[10px] text-slate-400">الاستحقاق: {inv.dueDate}</p>
+                      {paid > 0 && remaining > 0 && (
+                        <p className="text-[10px] text-emerald-400 mt-0.5">
+                          مسدد: {paid.toLocaleString()} ج.م • متبقي: {remaining.toLocaleString()} ج.م
+                        </p>
+                      )}
+                    </div>
+                    <div className="text-left">
+                      <p className="font-bold text-white">{total.toLocaleString()} ج.م</p>
+                      <span
+                        className={`text-[10px] font-semibold ${
+                          label === "مدفوع"
+                            ? "text-emerald-400"
+                            : label === "سداد جزئي"
+                              ? "text-sky-300"
+                              : "text-amber-400"
+                        }`}
+                      >
+                        {label}
+                      </span>
+                    </div>
                   </div>
-                  <div className="text-left">
-                    <p className="font-bold text-white">{inv.amount.toLocaleString()} ج.م</p>
-                    <span
-                      className={`text-[10px] ${
-                        inv.status === "مدفوع" ? "text-emerald-400" : "text-amber-400"
-                      }`}
-                    >
-                      {inv.status}
-                    </span>
-                  </div>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         </div>
@@ -281,21 +443,78 @@ export default function PortalPage() {
               <Plus className="w-3.5 h-3.5" /> تقديم بلاغ
             </button>
           </div>
-          <div className="space-y-2 max-h-60 overflow-y-auto">
+
+          <div className="space-y-2.5 max-h-72 overflow-y-auto">
             {unitTickets.length === 0 ? (
               <p className="text-xs text-slate-500">لا توجد بلاغات صيانة.</p>
             ) : (
-              unitTickets.map((tck) => (
-                <div
-                  key={tck.id}
-                  className="bg-[#070F1B] p-3 rounded-xl border border-slate-800 text-xs space-y-1"
-                >
-                  <p className="font-bold text-slate-200">{tck.title}</p>
-                  <p className="text-[10px] text-slate-400">
-                    التصنيف: {tck.category} • الحالة: {tck.status}
-                  </p>
-                </div>
-              ))
+              unitTickets.map((tck) => {
+                const isExternal = tck.billingType === "خارج العقد";
+                const isInside = tck.billingType === "داخل العقد";
+                const needsClientApproval =
+                  isExternal && tck.approvalStatus === "بانتظار موافقة العميل";
+                const feeAmount = Number(tck.serviceFee) || 0;
+
+                return (
+                  <div
+                    key={tck.id}
+                    className="bg-[#070F1B] p-3 rounded-xl border border-slate-800 text-xs space-y-2"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="font-bold text-slate-200">{tck.title}</p>
+                      {tck.billingType && tck.billingType !== "غير محدد" && (
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold shrink-0 ${
+                            isExternal
+                              ? "bg-amber-500/15 text-amber-300 border border-amber-500/30"
+                              : "bg-sky-500/15 text-sky-300 border border-sky-500/30"
+                          }`}
+                        >
+                          {tck.billingType}
+                        </span>
+                      )}
+                    </div>
+
+                    <p className="text-[10px] text-slate-400">
+                      التصنيف: {tck.category} • الحالة: {tck.status}
+                    </p>
+
+                    {isExternal && feeAmount > 0 && (
+                      <div className="bg-[#0B192C] border border-amber-500/30 rounded-lg p-2.5 space-y-2">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="text-slate-300">القيمة المقدرة للصيانة (خارج العقد):</span>
+                          <span className="font-black text-amber-300">
+                            {feeAmount.toLocaleString()} ج.م
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-slate-400">
+                          حالة الاعتماد: {tck.approvalStatus || "بانتظار موافقة العميل"}
+                        </p>
+
+                        {needsClientApproval && (
+                          <button
+                            type="button"
+                            disabled={approvingTicketId === tck.id}
+                            onClick={() => handleApproveExternalMaintenance(tck)}
+                            className="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold py-1.5 px-3 rounded-lg text-[11px] flex items-center justify-center gap-1.5 transition disabled:opacity-60"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            {approvingTicketId === tck.id
+                              ? "جاري تسجيل الموافقة..."
+                              : `الموافقة على قيمة الصيانة (${feeAmount.toLocaleString()} ج.م)`}
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {isInside && (
+                      <p className="text-[10px] text-sky-300">
+                        صيانة داخل العقد — تتحملها شركة التشغيل (لا تتطلب موافقة مالية من العميل).
+                      </p>
+                    )}
+                  </div>
+                );
+              })
             )}
           </div>
         </div>
@@ -304,7 +523,7 @@ export default function PortalPage() {
           <h3 className="font-bold text-white text-sm flex items-center gap-2">
             <BellRing className="w-4 h-4 text-rose-400" /> الإعلانات والتنبيهات
           </h3>
-          <div className="space-y-2 max-h-60 overflow-y-auto">
+          <div className="space-y-2 max-h-72 overflow-y-auto">
             {announcements.length === 0 ? (
               <p className="text-xs text-slate-500">لا توجد تنبيهات عامة.</p>
             ) : (
