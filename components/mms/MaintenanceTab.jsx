@@ -104,7 +104,9 @@ function TicketCard({ ticket, canManageTickets, canDelete, onMove, onEvaluate, o
   const [evalBillingType, setEvalBillingType] = useState(ticket.billingType === "خارج العقد" ? "خارج العقد" : "داخل العقد");
   const [evalFee, setEvalFee] = useState(ticket.serviceFee ? String(ticket.serviceFee) : "");
   const [evalTechnician, setEvalTechnician] = useState(
-    ticket.assignedTo && !ticket.assignedTo.includes("بانتظار") ? ticket.assignedTo : "فني الصيانة"
+    ticket.assignedTo && !ticket.assignedTo.includes("بانتظار") && ticket.assignedTo !== "فني الصيانة"
+      ? ticket.assignedTo
+      : ""
   );
 
   const isOutside = ticket.billingType === "خارج العقد";
@@ -144,7 +146,14 @@ function TicketCard({ ticket, canManageTickets, canDelete, onMove, onEvaluate, o
               <option value="داخل العقد">داخل العقد (جهة الوديعة)</option>
               <option value="خارج العقد">خارج العقد (على العميل)</option>
             </select>
-            <input type="text" value={evalTechnician} onChange={(e) => setEvalTechnician(e.target.value)} placeholder="الفني" className="bg-[#0B192C] border border-slate-700 rounded px-2 py-1 text-slate-200" />
+            <input
+              type="text"
+              value={evalTechnician}
+              onFocus={(e) => e.target.select()}
+              onChange={(e) => setEvalTechnician(e.target.value)}
+              placeholder="اسم الفني أو المورد"
+              className="bg-[#0B192C] border border-slate-700 rounded px-2 py-1 text-slate-200"
+            />
           </div>
           <input
             type="number"
