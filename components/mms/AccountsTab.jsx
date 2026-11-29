@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import {
   Wallet,
   ArrowUpLeft,
@@ -13,7 +13,13 @@ import {
   CreditCard,
   Printer,
   FileText,
+  Pencil,
+  Lock,
 } from "lucide-react";
+import {
+  getAvailableTicketsForExpense,
+  getTicketSettlementState,
+} from "../../lib/expenseSettlement";
 
 const EXPENSE_CATEGORIES = [
   "صيانة وقطع غيار",
@@ -23,6 +29,18 @@ const EXPENSE_CATEGORIES = [
   "كهرباء ومرافق",
   "عام",
 ];
+
+const EMPTY_EXPENSE_FORM = {
+  title: "",
+  category: "صيانة وقطع غيار",
+  amount: "",
+  recipient: "",
+  notes: "",
+  unitId: "",
+  ticketId: "",
+  maintenanceScope: "unit",
+  referenceDoc: "",
+};
 
 export default function AccountsTab({
   invoices,
@@ -35,6 +53,7 @@ export default function AccountsTab({
   setInvoiceFilter,
   perms,
   onAddExpense,
+  onUpdateExpense,
   onRequestDeleteExpense,
   onOpenAddInvoiceModal,
   onPayInvoice,
@@ -42,21 +61,45 @@ export default function AccountsTab({
   onRequestDeleteInvoice,
 }) {
   const [subSection, setSubSection] = useState("all"); // all | treasury | billing
-  const [showAddExpenseModal, setShowAddExpenseModal] = useState(false);
+  const [showExpenseModal, setShowExpenseModal] = useState(false);
+  const [editingExpenseId, setEditingExpenseId] = useState(null);
   const [expenseFilter, setExpenseFilter] = useState("الكل");
   const [selectedExpenseDoc, setSelectedExpenseDoc] = useState(null);
+  const [formState, setFormState] = useState(EMPTY_EXPENSE_FORM);
 
-  const [newExpense, setNewExpense] = useState({
-    title: "",
-    category: "صيانة وقطع غيار",
-    amount: "",
-    recipient: "",
-    notes: "",
-    unitId: "",
-    ticketId: "",
-    maintenanceScope: "unit",
-    referenceDoc: "",
-  });
+  const isEditing = Boolean(editingExpenseId);
+
+  const selectedTicket = useMemo(
+    () => (tickets || []).find((t) => t.id === formState.ticketId) || null,
+    [tickets, formState.ticketId]
+  );
+
+  const isLinkedToOpenTicket = useMemo(() => {
+    if (!selectedTicket) return false;
+    return selectedTicket.status !== "resolved";
+  }, [selectedTicket]);
+
+  const isReferenceDocLocked = Boolean(formState.ticketId && isLinkedToOpenTicket);
+
+  const availableTickets = useMemo(
+    () =>
+      getAvailableTicketsForExpense(
+        tickets,
+        invoices,
+        expenses,
+        isEditing ? formState.ticketId : ""
+      ),
+    [tickets, invoices, expenses, isEditing, formState.ticketId]
+  );
+
+  useEffect(() => {
+    if (selectedTicket && isLinkedToOpenTicket) {
+      const lockedDoc = `INV-${selectedTicket.id}`;
+      setFormState((prev) =>
+        prev.referenceDoc === lockedDoc ? prev : { ...prev, referenceDoc: lockedDoc }
+      );
+    }
+  }, [selectedTicket, isLinkedToOpenTicket]);
 
   const totals = useMemo(() => {
     const totalIncome = invoices
@@ -82,10 +125,44 @@ export default function AccountsTab({
     return expenses.filter((e) => e.category === expenseFilter);
   }, [expenses, expenseFilter]);
 
+  const openCreateExpenseModal = () => {
+    setEditingExpenseId(null);
+    setFormState(EMPTY_EXPENSE_FORM);
+    setShowExpenseModal(true);
+  };
+
+  const openEditExpenseModal = (exp) => {
+    setEditingExpenseId(exp.id);
+    setFormState({
+      title: exp.title || "",
+      category: exp.category || "صيانة وقطع غيار",
+      amount: exp.amount !== undefined ? String(exp.amount) : "",
+      recipient: exp.recipient || "",
+      notes: exp.notes || "",
+      unitId: exp.unitId || "",
+      ticketId: exp.ticketId || "",
+      maintenanceScope:
+        exp.maintenanceScope ||
+        (exp.category === "صيانة عامة للمول"
+          ? "mall_general"
+          : exp.category === "صيانة وقطع غيار" || exp.ticketId
+            ? "unit"
+            : ""),
+      referenceDoc: exp.referenceDoc || "",
+    });
+    setShowExpenseModal(true);
+  };
+
+  const closeExpenseModal = () => {
+    setShowExpenseModal(false);
+    setEditingExpenseId(null);
+    setFormState(EMPTY_EXPENSE_FORM);
+  };
+
   const handleTicketChange = (ticketId) => {
     const matched = (tickets || []).find((t) => t.id === ticketId);
     if (!matched) {
-      setNewExpense((prev) => ({
+      setFormState((prev) => ({
         ...prev,
         ticketId: "",
         maintenanceScope: prev.category === "صيانة عامة للمول" ? "mall_general" : "unit",
@@ -93,80 +170,96 @@ export default function AccountsTab({
       return;
     }
 
-    setNewExpense((prev) => ({
+    const isOpen = matched.status !== "resolved";
+    setFormState((prev) => ({
       ...prev,
       ticketId: matched.id,
       unitId: matched.unitId || prev.unitId,
       category: "صيانة وقطع غيار",
       maintenanceScope: "unit",
-      referenceDoc: prev.referenceDoc || `INV-${matched.id}`,
+      referenceDoc: isOpen
+        ? `INV-${matched.id}`
+        : prev.referenceDoc || `INV-${matched.id}`,
       title: prev.title || `مصروف صيانة تيكت ${matched.id} - ${matched.title}`,
     }));
   };
 
   const handleCategoryChange = (nextCategory) => {
-    setNewExpense((prev) => ({
-      ...prev,
-      category: nextCategory,
-      maintenanceScope:
-        nextCategory === "صيانة عامة للمول"
-          ? "mall_general"
-          : nextCategory === "صيانة وقطع غيار" || prev.ticketId
-            ? "unit"
-            : "",
-      unitId: nextCategory === "صيانة عامة للمول" ? "" : prev.unitId,
-      ticketId: nextCategory === "صيانة عامة للمول" ? "" : prev.ticketId,
-    }));
+    setFormState((prev) => {
+      const keepLockedDoc =
+        nextCategory === "صيانة وقطع غيار" && prev.ticketId && isLinkedToOpenTicket;
+      return {
+        ...prev,
+        category: nextCategory,
+        maintenanceScope:
+          nextCategory === "صيانة عامة للمول"
+            ? "mall_general"
+            : nextCategory === "صيانة وقطع غيار" || prev.ticketId
+              ? "unit"
+              : "",
+        unitId: nextCategory === "صيانة عامة للمول" ? "" : prev.unitId,
+        ticketId: nextCategory === "صيانة عامة للمول" ? "" : prev.ticketId,
+        referenceDoc:
+          nextCategory === "صيانة عامة للمول"
+            ? ""
+            : keepLockedDoc
+              ? `INV-${prev.ticketId}`
+              : prev.referenceDoc,
+      };
+    });
   };
 
   const handleExpenseSubmit = async (e) => {
     e.preventDefault();
-    if (!newExpense.title.trim() || !Number(newExpense.amount)) return;
+    if (!formState.title.trim() || !Number(formState.amount)) return;
 
-    const cleanTicketId = newExpense.ticketId.trim();
+    const cleanTicketId = formState.ticketId.trim();
+    const matchedTicket = (tickets || []).find((t) => t.id === cleanTicketId);
+    const ticketIsOpen = Boolean(matchedTicket && matchedTicket.status !== "resolved");
+
     const cleanUnitId =
-      newExpense.category === "صيانة عامة للمول" ? "" : newExpense.unitId.trim();
-    const cleanRefDoc =
-      newExpense.referenceDoc.trim() ||
-      (cleanTicketId ? `INV-${cleanTicketId}` : `DOC-${Date.now().toString().slice(-5)}`);
+      formState.category === "صيانة عامة للمول" ? "" : formState.unitId.trim();
 
-    const saved = await onAddExpense({
-      title: newExpense.title.trim(),
-      category: newExpense.category,
-      amount: Number(newExpense.amount),
-      date: new Date().toISOString().split("T")[0],
-      recipient: newExpense.recipient.trim(),
-      notes: newExpense.notes.trim(),
+    const cleanRefDoc = ticketIsOpen
+      ? `INV-${cleanTicketId}`
+      : formState.referenceDoc.trim() ||
+        (cleanTicketId
+          ? `INV-${cleanTicketId}`
+          : `DOC-${Date.now().toString().slice(-5)}`);
+
+    const payload = {
+      title: formState.title.trim(),
+      category: formState.category,
+      amount: Number(formState.amount),
+      recipient: formState.recipient.trim(),
+      notes: formState.notes.trim(),
       ticketId: cleanTicketId,
       unitId: cleanUnitId,
       maintenanceScope:
-        newExpense.category === "صيانة عامة للمول"
+        formState.category === "صيانة عامة للمول"
           ? "mall_general"
-          : newExpense.category === "صيانة وقطع غيار" || cleanTicketId
+          : formState.category === "صيانة وقطع غيار" || cleanTicketId
             ? "unit"
             : "",
       referenceDoc: cleanRefDoc,
-    });
+    };
 
-    if (saved === false) return;
+    if (isEditing && onUpdateExpense) {
+      const updated = await onUpdateExpense(editingExpenseId, payload);
+      if (updated === false) return;
+    } else {
+      const saved = await onAddExpense({
+        ...payload,
+        date: new Date().toISOString().split("T")[0],
+      });
+      if (saved === false) return;
+    }
 
-    setNewExpense({
-      title: "",
-      category: "صيانة وقطع غيار",
-      amount: "",
-      recipient: "",
-      notes: "",
-      unitId: "",
-      ticketId: "",
-      maintenanceScope: "unit",
-      referenceDoc: "",
-    });
-    setShowAddExpenseModal(false);
+    closeExpenseModal();
   };
 
   return (
     <div className="space-y-6">
-      {/* شريط التنقل الفرعي داخل الحسابات والخزينة */}
       <div className="flex flex-wrap items-center justify-between gap-3 bg-[#0B192C] p-4 rounded-2xl border border-slate-800">
         <div>
           <h2 className="text-lg font-bold text-white flex items-center gap-2">
@@ -199,7 +292,6 @@ export default function AccountsTab({
         </div>
       </div>
 
-      {/* كروت ملخص الخزينة والمطالبات */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-[#0B192C] p-4 rounded-2xl border border-slate-800 space-y-2">
           <div className="flex items-center justify-between">
@@ -256,7 +348,6 @@ export default function AccountsTab({
         </div>
       </div>
 
-      {/* قسم التحصيل والمطالبات */}
       {(subSection === "all" || subSection === "billing") && (
         <div className="bg-[#0B192C] border border-slate-800 rounded-2xl p-4 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-800">
@@ -377,7 +468,6 @@ export default function AccountsTab({
         </div>
       )}
 
-      {/* قسم المصروفات والنفقات */}
       {(subSection === "all" || subSection === "treasury") && (
         <div className="bg-[#0B192C] border border-slate-800 rounded-2xl p-4 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-800">
@@ -386,7 +476,7 @@ export default function AccountsTab({
                 <Receipt className="w-4 h-4 text-rose-400" /> دفتر المصروفات والنفقات التشغيلية
               </h3>
               <p className="text-xs text-slate-400">
-                ربط مصروف الصيانة برقم التيكت والوحدة، أو تسجيل صيانة عامة للمول، والرواتب والنظافة والأمن
+                ربط مصروف الصيانة برقم التيكت والوحدة، وتعديل طلبات الصرف وإصدار مستندات الصيانة
               </p>
             </div>
 
@@ -394,7 +484,7 @@ export default function AccountsTab({
               {perms.canManageBilling && (
                 <button
                   type="button"
-                  onClick={() => setShowAddExpenseModal(true)}
+                  onClick={openCreateExpenseModal}
                   className="bg-gradient-to-r from-rose-500 to-red-600 text-white font-bold px-3 py-1.5 rounded-lg text-xs flex items-center gap-1 hover:brightness-110 transition"
                 >
                   <Plus className="w-3.5 h-3.5" /> تسجيل سند صرف / مصروف
@@ -477,6 +567,15 @@ export default function AccountsTab({
                       </td>
                       <td className="p-3 text-slate-400">{exp.date}</td>
                       <td className="p-3 text-center flex items-center justify-center gap-1.5">
+                        {perms.canManageBilling && (
+                          <button
+                            type="button"
+                            onClick={() => openEditExpenseModal(exp)}
+                            className="bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 px-2 py-1 rounded text-[10px] font-semibold inline-flex items-center gap-1 transition"
+                          >
+                            <Pencil className="w-3 h-3" /> تعديل الطلب
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => setSelectedExpenseDoc(exp)}
@@ -503,17 +602,17 @@ export default function AccountsTab({
         </div>
       )}
 
-      {/* مودال إضافة مصروف جديد */}
-      {showAddExpenseModal && (
+      {showExpenseModal && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-[#0B192C] border border-slate-800 w-full max-w-lg rounded-2xl overflow-hidden shadow-2xl p-5 space-y-4">
             <div className="border-b border-slate-800 pb-3 flex items-center justify-between">
               <h3 className="font-bold text-white text-sm flex items-center gap-2">
-                <Receipt className="w-4 h-4 text-rose-400" /> تسجيل سند صرف / مصروف جديد
+                <Receipt className="w-4 h-4 text-rose-400" />
+                {isEditing ? `تعديل طلب الصرف (${editingExpenseId})` : "تسجيل سند صرف / مصروف جديد"}
               </h3>
               <button
                 type="button"
-                onClick={() => setShowAddExpenseModal(false)}
+                onClick={closeExpenseModal}
                 className="text-slate-400 hover:text-white"
               >
                 ✕
@@ -526,8 +625,8 @@ export default function AccountsTab({
                 <input
                   required
                   type="text"
-                  value={newExpense.title}
-                  onChange={(e) => setNewExpense({ ...newExpense, title: e.target.value })}
+                  value={formState.title}
+                  onChange={(e) => setFormState({ ...formState, title: e.target.value })}
                   placeholder="مثال: صيانة التكييف المركزي للمول أو قطع غيار تيكت"
                   className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
                 />
@@ -537,7 +636,7 @@ export default function AccountsTab({
                 <div>
                   <label className="block text-slate-400 mb-1 font-semibold">التصنيف</label>
                   <select
-                    value={newExpense.category}
+                    value={formState.category}
                     onChange={(e) => handleCategoryChange(e.target.value)}
                     className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
                   >
@@ -554,31 +653,39 @@ export default function AccountsTab({
                     required
                     type="number"
                     min="1"
-                    value={newExpense.amount}
-                    onChange={(e) => setNewExpense({ ...newExpense, amount: e.target.value })}
+                    value={formState.amount}
+                    onChange={(e) => setFormState({ ...formState, amount: e.target.value })}
                     placeholder="0.00"
                     className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
                   />
                 </div>
               </div>
 
-              {newExpense.category !== "صيانة عامة للمول" && (
+              {formState.category !== "صيانة عامة للمول" && (
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-slate-400 mb-1 font-semibold">
                       تيكت صيانة مرتبط (اختياري)
                     </label>
                     <select
-                      value={newExpense.ticketId}
+                      value={formState.ticketId}
                       onChange={(e) => handleTicketChange(e.target.value)}
                       className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
                     >
                       <option value="">بدون تيكت محدد</option>
-                      {(tickets || []).map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.id} — {t.unitId} ({t.title})
-                        </option>
-                      ))}
+                      {availableTickets.map((t) => {
+                        const settlement = getTicketSettlementState(t, invoices, expenses);
+                        const suffix = settlement.hasPartialPayment
+                          ? ` — سداد جزئي (متبقي ${settlement.remainingAmount.toLocaleString()} ج.م)`
+                          : t.status !== "resolved"
+                            ? " — مفتوح"
+                            : "";
+                        return (
+                          <option key={t.id} value={t.id}>
+                            {t.id} — {t.unitId} ({t.title}){suffix}
+                          </option>
+                        );
+                      })}
                     </select>
                   </div>
                   <div>
@@ -586,8 +693,8 @@ export default function AccountsTab({
                       وحدة مرتبطة (اختياري)
                     </label>
                     <select
-                      value={newExpense.unitId}
-                      onChange={(e) => setNewExpense({ ...newExpense, unitId: e.target.value })}
+                      value={formState.unitId}
+                      onChange={(e) => setFormState({ ...formState, unitId: e.target.value })}
                       className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
                     >
                       <option value="">بدون وحدة خاصة</option>
@@ -608,22 +715,35 @@ export default function AccountsTab({
                   </label>
                   <input
                     type="text"
-                    value={newExpense.recipient}
-                    onChange={(e) => setNewExpense({ ...newExpense, recipient: e.target.value })}
+                    value={formState.recipient}
+                    onChange={(e) => setFormState({ ...formState, recipient: e.target.value })}
                     placeholder="اسم المورد أو الفني أو القسم"
                     className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-400 mb-1 font-semibold">
-                    رقم فاتورة / مستند الصيانة
+                  <label className="flex items-center justify-between text-slate-400 mb-1 font-semibold">
+                    <span>رقم فاتورة / مستند الصيانة</span>
+                    {isReferenceDocLocked && (
+                      <span className="inline-flex items-center gap-1 text-[10px] text-amber-300">
+                        <Lock className="w-3 h-3" /> مرتبط بتكت مفتوحة
+                      </span>
+                    )}
                   </label>
                   <input
                     type="text"
-                    value={newExpense.referenceDoc}
-                    onChange={(e) => setNewExpense({ ...newExpense, referenceDoc: e.target.value })}
+                    readOnly={isReferenceDocLocked}
+                    value={formState.referenceDoc}
+                    onChange={(e) =>
+                      !isReferenceDocLocked &&
+                      setFormState({ ...formState, referenceDoc: e.target.value })
+                    }
                     placeholder="مثال: INV-TCK-205"
-                    className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
+                    className={`w-full border rounded-xl p-2.5 ${
+                      isReferenceDocLocked
+                        ? "bg-slate-900/90 border-amber-500/40 text-amber-200 cursor-not-allowed select-all"
+                        : "bg-[#070F1B] border-slate-700 text-slate-200"
+                    }`}
                   />
                 </div>
               </div>
@@ -632,8 +752,8 @@ export default function AccountsTab({
                 <label className="block text-slate-400 mb-1 font-semibold">ملاحظات إضافية</label>
                 <textarea
                   rows="2"
-                  value={newExpense.notes}
-                  onChange={(e) => setNewExpense({ ...newExpense, notes: e.target.value })}
+                  value={formState.notes}
+                  onChange={(e) => setFormState({ ...formState, notes: e.target.value })}
                   className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
                 />
               </div>
@@ -641,7 +761,7 @@ export default function AccountsTab({
               <div className="pt-2 flex justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setShowAddExpenseModal(false)}
+                  onClick={closeExpenseModal}
                   className="px-4 py-2 rounded-xl text-slate-400 hover:bg-slate-800"
                 >
                   إلغاء
@@ -650,7 +770,7 @@ export default function AccountsTab({
                   type="submit"
                   className="bg-rose-500 hover:bg-rose-600 text-white font-bold px-5 py-2 rounded-xl"
                 >
-                  حفظ سند الصرف
+                  {isEditing ? "حفظ تعديل الطلب" : "حفظ سند الصرف"}
                 </button>
               </div>
             </form>
@@ -658,7 +778,6 @@ export default function AccountsTab({
         </div>
       )}
 
-      {/* مودال عرض وطباعة مستند / فاتورة حركة الصيانة والمصروف */}
       {selectedExpenseDoc && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white text-slate-900 w-full max-w-md rounded-2xl p-6 space-y-4 text-right font-sans text-xs shadow-2xl">
