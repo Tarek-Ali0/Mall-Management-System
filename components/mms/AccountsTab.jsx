@@ -12,7 +12,17 @@ import {
   Filter,
   CreditCard,
   Printer,
+  FileText,
 } from "lucide-react";
+
+const EXPENSE_CATEGORIES = [
+  "صيانة وقطع غيار",
+  "صيانة عامة للمول",
+  "رواتب وأجور",
+  "نظافة وأمن",
+  "كهرباء ومرافق",
+  "عام",
+];
 
 export default function AccountsTab({
   invoices,
@@ -34,6 +44,7 @@ export default function AccountsTab({
   const [subSection, setSubSection] = useState("all"); // all | treasury | billing
   const [showAddExpenseModal, setShowAddExpenseModal] = useState(false);
   const [expenseFilter, setExpenseFilter] = useState("الكل");
+  const [selectedExpenseDoc, setSelectedExpenseDoc] = useState(null);
 
   const [newExpense, setNewExpense] = useState({
     title: "",
@@ -41,8 +52,10 @@ export default function AccountsTab({
     amount: "",
     recipient: "",
     notes: "",
-    relatedUnitId: "",
-    relatedTicketId: "",
+    unitId: "",
+    ticketId: "",
+    maintenanceScope: "unit",
+    referenceDoc: "",
   });
 
   const totals = useMemo(() => {
@@ -69,15 +82,73 @@ export default function AccountsTab({
     return expenses.filter((e) => e.category === expenseFilter);
   }, [expenses, expenseFilter]);
 
-  const handleExpenseSubmit = (e) => {
+  const handleTicketChange = (ticketId) => {
+    const matched = (tickets || []).find((t) => t.id === ticketId);
+    if (!matched) {
+      setNewExpense((prev) => ({
+        ...prev,
+        ticketId: "",
+        maintenanceScope: prev.category === "صيانة عامة للمول" ? "mall_general" : "unit",
+      }));
+      return;
+    }
+
+    setNewExpense((prev) => ({
+      ...prev,
+      ticketId: matched.id,
+      unitId: matched.unitId || prev.unitId,
+      category: "صيانة وقطع غيار",
+      maintenanceScope: "unit",
+      referenceDoc: prev.referenceDoc || `INV-${matched.id}`,
+      title: prev.title || `مصروف صيانة تيكت ${matched.id} - ${matched.title}`,
+    }));
+  };
+
+  const handleCategoryChange = (nextCategory) => {
+    setNewExpense((prev) => ({
+      ...prev,
+      category: nextCategory,
+      maintenanceScope:
+        nextCategory === "صيانة عامة للمول"
+          ? "mall_general"
+          : nextCategory === "صيانة وقطع غيار" || prev.ticketId
+            ? "unit"
+            : "",
+      unitId: nextCategory === "صيانة عامة للمول" ? "" : prev.unitId,
+      ticketId: nextCategory === "صيانة عامة للمول" ? "" : prev.ticketId,
+    }));
+  };
+
+  const handleExpenseSubmit = async (e) => {
     e.preventDefault();
     if (!newExpense.title.trim() || !Number(newExpense.amount)) return;
 
-    onAddExpense({
-      ...newExpense,
+    const cleanTicketId = newExpense.ticketId.trim();
+    const cleanUnitId =
+      newExpense.category === "صيانة عامة للمول" ? "" : newExpense.unitId.trim();
+    const cleanRefDoc =
+      newExpense.referenceDoc.trim() ||
+      (cleanTicketId ? `INV-${cleanTicketId}` : `DOC-${Date.now().toString().slice(-5)}`);
+
+    const saved = await onAddExpense({
+      title: newExpense.title.trim(),
+      category: newExpense.category,
       amount: Number(newExpense.amount),
       date: new Date().toISOString().split("T")[0],
+      recipient: newExpense.recipient.trim(),
+      notes: newExpense.notes.trim(),
+      ticketId: cleanTicketId,
+      unitId: cleanUnitId,
+      maintenanceScope:
+        newExpense.category === "صيانة عامة للمول"
+          ? "mall_general"
+          : newExpense.category === "صيانة وقطع غيار" || cleanTicketId
+            ? "unit"
+            : "",
+      referenceDoc: cleanRefDoc,
     });
+
+    if (saved === false) return;
 
     setNewExpense({
       title: "",
@@ -85,8 +156,10 @@ export default function AccountsTab({
       amount: "",
       recipient: "",
       notes: "",
-      relatedUnitId: "",
-      relatedTicketId: "",
+      unitId: "",
+      ticketId: "",
+      maintenanceScope: "unit",
+      referenceDoc: "",
     });
     setShowAddExpenseModal(false);
   };
@@ -151,7 +224,7 @@ export default function AccountsTab({
           <p className="text-2xl font-black text-rose-400">
             {totals.totalExpenses.toLocaleString()} ج.م
           </p>
-          <p className="text-[10px] text-slate-400">مصنعيات، خدمات، ومشتريات</p>
+          <p className="text-[10px] text-slate-400">صيانة، خدمات، رواتب، نظافة وأمن</p>
         </div>
 
         <div className="bg-[#0B192C] p-4 rounded-2xl border border-slate-800 space-y-2">
@@ -312,7 +385,9 @@ export default function AccountsTab({
               <h3 className="font-bold text-white text-sm flex items-center gap-2">
                 <Receipt className="w-4 h-4 text-rose-400" /> دفتر المصروفات والنفقات التشغيلية
               </h3>
-              <p className="text-xs text-slate-400">تسجيل نفقات المول، أجور الفنيين، والخدمات</p>
+              <p className="text-xs text-slate-400">
+                ربط مصروف الصيانة برقم التيكت والوحدة، أو تسجيل صيانة عامة للمول، والرواتب والنظافة والأمن
+              </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -326,24 +401,22 @@ export default function AccountsTab({
                 </button>
               )}
 
-              <div className="flex items-center gap-1 bg-[#070F1B] p-1 rounded-lg border border-slate-800">
+              <div className="flex items-center gap-1 bg-[#070F1B] p-1 rounded-lg border border-slate-800 flex-wrap">
                 <Filter className="w-3.5 h-3.5 text-slate-400 mr-1" />
-                {["الكل", "صيانة وقطع غيار", "كهرباء ومرافق", "رواتب وأجور", "نظافة وأمن", "عام"].map(
-                  (cat) => (
-                    <button
-                      key={cat}
-                      type="button"
-                      onClick={() => setExpenseFilter(cat)}
-                      className={`px-2 py-1 rounded text-[10px] font-semibold transition ${
-                        expenseFilter === cat
-                          ? "bg-rose-500 text-white font-bold"
-                          : "text-slate-400 hover:text-slate-200"
-                      }`}
-                    >
-                      {cat}
-                    </button>
-                  )
-                )}
+                {["الكل", ...EXPENSE_CATEGORIES].map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setExpenseFilter(cat)}
+                    className={`px-2 py-1 rounded text-[10px] font-semibold transition ${
+                      expenseFilter === cat
+                        ? "bg-rose-500 text-white font-bold"
+                        : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                ))}
               </div>
             </div>
           </div>
@@ -352,9 +425,9 @@ export default function AccountsTab({
             <table className="w-full text-right text-xs">
               <thead className="bg-[#070F1B] text-slate-400 border-b border-slate-800">
                 <tr>
-                  <th className="p-3">رقم السند</th>
-                  <th className="p-3">البيان / النفقات</th>
-                  <th className="p-3">التصنيف</th>
+                  <th className="p-3">رقم السند / المستند</th>
+                  <th className="p-3">البيان والنفقات</th>
+                  <th className="p-3">التصنيف / النطاق</th>
                   <th className="p-3">الجهة المستلمة</th>
                   <th className="p-3">المبلغ</th>
                   <th className="p-3">التاريخ</th>
@@ -371,14 +444,27 @@ export default function AccountsTab({
                 ) : (
                   filteredExpenses.map((exp) => (
                     <tr key={exp.id} className="hover:bg-slate-800/40 transition">
-                      <td className="p-3 font-mono font-semibold text-slate-300">{exp.id}</td>
-                      <td className="p-3 font-bold text-white">
-                        {exp.title}
-                        {exp.relatedUnitId && (
-                          <span className="block text-[10px] text-cyan-400 font-normal">
-                            مرتبط بالوحدة: {exp.relatedUnitId}
+                      <td className="p-3 font-mono font-semibold text-slate-300">
+                        {exp.id}
+                        {exp.referenceDoc && (
+                          <span className="block text-[10px] text-[#00D8F6] font-normal">
+                            مستند: {exp.referenceDoc}
                           </span>
                         )}
+                      </td>
+                      <td className="p-3 font-bold text-white">
+                        {exp.title}
+                        <div className="flex flex-wrap gap-2 mt-0.5 text-[10px] font-normal">
+                          {exp.ticketId && (
+                            <span className="text-[#00D8F6] font-mono">تيكت: {exp.ticketId}</span>
+                          )}
+                          {exp.unitId && (
+                            <span className="text-amber-300">وحدة: {exp.unitId}</span>
+                          )}
+                          {!exp.unitId && exp.maintenanceScope === "mall_general" && (
+                            <span className="text-slate-300">صيانة عامة للمول</span>
+                          )}
+                        </div>
                       </td>
                       <td className="p-3">
                         <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-800 text-slate-300 border border-slate-700">
@@ -390,7 +476,14 @@ export default function AccountsTab({
                         {Number(exp.amount).toLocaleString()} ج.م
                       </td>
                       <td className="p-3 text-slate-400">{exp.date}</td>
-                      <td className="p-3 text-center">
+                      <td className="p-3 text-center flex items-center justify-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedExpenseDoc(exp)}
+                          className="bg-slate-800 hover:bg-[#00D8F6] hover:text-slate-950 text-slate-200 border border-slate-700 px-2 py-1 rounded text-[10px] font-semibold inline-flex items-center gap-1 transition"
+                        >
+                          <FileText className="w-3 h-3" /> مستند الصيانة
+                        </button>
                         {perms.canDelete && (
                           <button
                             type="button"
@@ -413,7 +506,7 @@ export default function AccountsTab({
       {/* مودال إضافة مصروف جديد */}
       {showAddExpenseModal && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#0B192C] border border-slate-800 w-full max-w-md rounded-2xl overflow-hidden shadow-2xl p-5 space-y-4">
+          <div className="bg-[#0B192C] border border-slate-800 w-full max-w-lg rounded-2xl overflow-hidden shadow-2xl p-5 space-y-4">
             <div className="border-b border-slate-800 pb-3 flex items-center justify-between">
               <h3 className="font-bold text-white text-sm flex items-center gap-2">
                 <Receipt className="w-4 h-4 text-rose-400" /> تسجيل سند صرف / مصروف جديد
@@ -435,7 +528,7 @@ export default function AccountsTab({
                   type="text"
                   value={newExpense.title}
                   onChange={(e) => setNewExpense({ ...newExpense, title: e.target.value })}
-                  placeholder="مثال: شراء قطع غيار تكييف للغلايات"
+                  placeholder="مثال: صيانة التكييف المركزي للمول أو قطع غيار تيكت"
                   className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
                 />
               </div>
@@ -445,14 +538,14 @@ export default function AccountsTab({
                   <label className="block text-slate-400 mb-1 font-semibold">التصنيف</label>
                   <select
                     value={newExpense.category}
-                    onChange={(e) => setNewExpense({ ...newExpense, category: e.target.value })}
+                    onChange={(e) => handleCategoryChange(e.target.value)}
                     className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
                   >
-                    <option value="صيانة وقطع غيار">صيانة وقطع غيار</option>
-                    <option value="كهرباء ومرافق">كهرباء ومرافق</option>
-                    <option value="رواتب وأجور">رواتب وأجور</option>
-                    <option value="نظافة وأمن">نظافة وأمن</option>
-                    <option value="عام">عام</option>
+                    {EXPENSE_CATEGORIES.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
                   </select>
                 </div>
                 <div>
@@ -469,31 +562,69 @@ export default function AccountsTab({
                 </div>
               </div>
 
+              {newExpense.category !== "صيانة عامة للمول" && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-slate-400 mb-1 font-semibold">
+                      تيكت صيانة مرتبط (اختياري)
+                    </label>
+                    <select
+                      value={newExpense.ticketId}
+                      onChange={(e) => handleTicketChange(e.target.value)}
+                      className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
+                    >
+                      <option value="">بدون تيكت محدد</option>
+                      {(tickets || []).map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.id} — {t.unitId} ({t.title})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 mb-1 font-semibold">
+                      وحدة مرتبطة (اختياري)
+                    </label>
+                    <select
+                      value={newExpense.unitId}
+                      onChange={(e) => setNewExpense({ ...newExpense, unitId: e.target.value })}
+                      className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
+                    >
+                      <option value="">بدون وحدة خاصة</option>
+                      {(units || []).map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.id} - {u.tenant}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
+
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-slate-400 mb-1 font-semibold">الجهة المستلمة / الفني</label>
+                  <label className="block text-slate-400 mb-1 font-semibold">
+                    الجهة المستلمة / الفني / المورد
+                  </label>
                   <input
                     type="text"
                     value={newExpense.recipient}
                     onChange={(e) => setNewExpense({ ...newExpense, recipient: e.target.value })}
-                    placeholder="اسم المورد أو الفني"
+                    placeholder="اسم المورد أو الفني أو القسم"
                     className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-400 mb-1 font-semibold">وحدة مرتبطة (اختياري)</label>
-                  <select
-                    value={newExpense.relatedUnitId}
-                    onChange={(e) => setNewExpense({ ...newExpense, relatedUnitId: e.target.value })}
+                  <label className="block text-slate-400 mb-1 font-semibold">
+                    رقم فاتورة / مستند الصيانة
+                  </label>
+                  <input
+                    type="text"
+                    value={newExpense.referenceDoc}
+                    onChange={(e) => setNewExpense({ ...newExpense, referenceDoc: e.target.value })}
+                    placeholder="مثال: INV-TCK-205"
                     className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
-                  >
-                    <option value="">بدون وحدة خاصة</option>
-                    {units.map((u) => (
-                      <option key={u.id} value={u.id}>
-                        {u.id} - {u.tenant}
-                      </option>
-                    ))}
-                  </select>
+                  />
                 </div>
               </div>
 
@@ -523,6 +654,82 @@ export default function AccountsTab({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* مودال عرض وطباعة مستند / فاتورة حركة الصيانة والمصروف */}
+      {selectedExpenseDoc && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white text-slate-900 w-full max-w-md rounded-2xl p-6 space-y-4 text-right font-sans text-xs shadow-2xl">
+            <div className="flex items-center justify-between border-b pb-3">
+              <div>
+                <h4 className="text-base font-black text-[#0B192C]">
+                  مستند / فاتورة حركة الصيانة والمصروف
+                </h4>
+                <p className="text-slate-500 text-[11px]">
+                  رقم المستند: {selectedExpenseDoc.referenceDoc || selectedExpenseDoc.id}
+                </p>
+              </div>
+              <span className="font-mono font-bold text-slate-700">{selectedExpenseDoc.id}</span>
+            </div>
+
+            <div className="space-y-1.5 text-xs">
+              <p>
+                <strong>التصنيف:</strong> {selectedExpenseDoc.category}
+              </p>
+              <p>
+                <strong>البيان:</strong> {selectedExpenseDoc.title}
+              </p>
+              {selectedExpenseDoc.ticketId && (
+                <p>
+                  <strong>رقم التيكت المرتبط:</strong> {selectedExpenseDoc.ticketId}
+                </p>
+              )}
+              {selectedExpenseDoc.unitId && (
+                <p>
+                  <strong>الوحدة المرتبطة:</strong> {selectedExpenseDoc.unitId}
+                </p>
+              )}
+              {!selectedExpenseDoc.unitId && selectedExpenseDoc.maintenanceScope === "mall_general" && (
+                <p>
+                  <strong>النطاق:</strong> صيانة عامة للمول
+                </p>
+              )}
+              {selectedExpenseDoc.recipient && (
+                <p>
+                  <strong>الجهة المستلمة:</strong> {selectedExpenseDoc.recipient}
+                </p>
+              )}
+              <p>
+                <strong>المبلغ:</strong> {Number(selectedExpenseDoc.amount || 0).toLocaleString()} ج.م
+              </p>
+              <p>
+                <strong>التاريخ:</strong> {selectedExpenseDoc.date}
+              </p>
+              {selectedExpenseDoc.notes && (
+                <p>
+                  <strong>ملاحظات:</strong> {selectedExpenseDoc.notes}
+                </p>
+              )}
+            </div>
+
+            <div className="flex items-center justify-between pt-3 border-t">
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="bg-[#0B192C] text-white px-4 py-2 rounded-xl font-bold inline-flex items-center gap-1.5"
+              >
+                <Printer className="w-3.5 h-3.5 text-[#00D8F6]" /> طباعة المستند
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedExpenseDoc(null)}
+                className="px-4 py-2 rounded-xl text-slate-600 hover:bg-slate-100 font-bold"
+              >
+                إغلاق
+              </button>
+            </div>
           </div>
         </div>
       )}
