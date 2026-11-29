@@ -335,6 +335,37 @@ export default function App() {
     return true;
   };
 
+  const handleUpdateExpense = async (expenseId, patchData) => {
+    const existing = expenses.find((e) => e.id === expenseId);
+    if (!existing) return false;
+
+    const updatedRecord = {
+      ...existing,
+      ...patchData,
+      id: existing.id,
+      date: existing.date || new Date().toISOString().split("T")[0],
+    };
+
+    setExpenses((prev) => prev.map((e) => (e.id === expenseId ? updatedRecord : e)));
+
+    if (supabase) {
+      const { error } = await supabase
+        .from("expenses")
+        .update(mapExpenseToDb(updatedRecord))
+        .eq("id", expenseId);
+
+      if (error) {
+        setNoticeMessage(
+          `تم تعديل طلب الصرف محلياً لكن فشل التحديث في Supabase: ${error.message}`
+        );
+        return true;
+      }
+    }
+
+    setNoticeMessage(`تم تحديث طلب الصرف ${expenseId} بنجاح.`);
+    return true;
+  };
+
   const handleCreateUser = async (e) => {
     e.preventDefault();
     if (!newUserForm.name.trim() || !newUserForm.password.trim()) return;
@@ -1371,6 +1402,7 @@ export default function App() {
               setInvoiceFilter={setInvoiceFilter}
               perms={perms}
               onAddExpense={handleAddExpense}
+              onUpdateExpense={handleUpdateExpense}
               onRequestDeleteExpense={(id, title) =>
                 setDeleteTarget({ kind: "expense", id, label: `سند الصرف "${title}"` })
               }
