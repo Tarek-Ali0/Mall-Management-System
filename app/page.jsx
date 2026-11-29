@@ -234,6 +234,37 @@ export default function App() {
     loadFromSupabase();
   }, [loadFromSupabase]);
 
+  const handleChangeOwnPassword = async (oldPassword, newPassword) => {
+    if (!currentUser) return false;
+    if (currentUser.password !== oldPassword) return false;
+
+    setUsers((prev) =>
+      prev.map((u) => (u.id === currentUser.id ? { ...u, password: newPassword } : u))
+    );
+
+    if (supabase) {
+      await supabase
+        .from("portal_users")
+        .update({ password: newPassword })
+        .eq("id", currentUser.id);
+    }
+    return true;
+  };
+
+  const handleChangeUserPassword = async (userId, newPassword) => {
+    setUsers((prev) =>
+      prev.map((u) => (u.id === userId ? { ...u, password: newPassword } : u))
+    );
+
+    if (supabase) {
+      await supabase
+        .from("portal_users")
+        .update({ password: newPassword })
+        .eq("id", userId);
+    }
+    setNoticeMessage("تم تحديث كلمة المرور للمستخدم بنجاح.");
+  };
+
   const handleFloorSelectionInAddUnit = (floorName) => {
     const matchedFloor = mallConfig.floors.find((f) => f.name === floorName);
     const nextCode = (matchedFloor?.code || "").trim();
@@ -1159,12 +1190,22 @@ export default function App() {
         </div>
 
         <div className="p-4 border-t border-slate-800/80 bg-[#070F1B]/50">
-          <div className="bg-[#1E3E62]/30 rounded-xl p-3 border border-slate-700/50 flex items-center gap-3">
-            <ShieldCheck className="w-7 h-7 text-[#00D8F6] shrink-0" />
-            <div className="text-xs">
-              <p className="font-semibold text-slate-200">{currentUser.name}</p>
-              <p className="text-[10px] text-slate-400">{currentUser.roleTitle}</p>
+          <div className="bg-[#1E3E62]/30 rounded-xl p-3 border border-slate-700/50 flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <ShieldCheck className="w-7 h-7 text-[#00D8F6] shrink-0" />
+              <div className="text-xs">
+                <p className="font-semibold text-slate-200">{currentUser.name}</p>
+                <p className="text-[10px] text-slate-400">{currentUser.roleTitle}</p>
+              </div>
             </div>
+            <button
+              type="button"
+              onClick={() => handleSelectTab("settings")}
+              title="تغيير كلمة المرور والإعدادات"
+              className="text-slate-400 hover:text-[#00D8F6] p-1.5 rounded-lg bg-slate-800/60"
+            >
+              <KeyRound className="w-4 h-4" />
+            </button>
           </div>
         </div>
       </aside>
@@ -1380,6 +1421,8 @@ export default function App() {
               onRequestDeleteUser={(id, name) =>
                 setDeleteTarget({ kind: "user", id, label: `المستخدم ${name}` })
               }
+              onChangeOwnPassword={handleChangeOwnPassword}
+              onChangeUserPassword={handleChangeUserPassword}
             />
           )}
         </div>
@@ -1865,7 +1908,7 @@ export default function App() {
               </button>
               <button
                 type="submit"
-                className="bg-[#00D8F6] text-slate-950 font-bold px-5 py-2 rounded-xl"
+                className="bg-[#00D8F6] text-[#070F1B] font-bold px-5 py-2 rounded-xl"
               >
                 حفظ البلاغ
               </button>
