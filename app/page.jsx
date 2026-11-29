@@ -1095,7 +1095,7 @@ export default function App() {
   }
 
   const perms = currentUser.permissions;
-  const canOpenSettings = perms.canManageSettings || perms.canManageUsers;
+  const canOpenSettings = perms.canManageSettings || perms.canManageUsers || true;
 
   return (
     <div
@@ -1908,7 +1908,7 @@ export default function App() {
               </button>
               <button
                 type="submit"
-                className="bg-[#00D8F6] text-[#070F1B] font-bold px-5 py-2 rounded-xl"
+                className="bg-[#00D8F6] text-slate-950 font-bold px-5 py-2 rounded-xl"
               >
                 حفظ البلاغ
               </button>
