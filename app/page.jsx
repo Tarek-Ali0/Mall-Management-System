@@ -5,7 +5,6 @@ import Link from "next/link";
 import {
   Building2,
   LayoutDashboard,
-  CreditCard,
   Wrench,
   BellRing,
   Settings,
@@ -20,7 +19,6 @@ import {
   DollarSign,
   UserCheck,
   ExternalLink,
-  Users,
   Lock,
   LogOut,
   KeyRound,
@@ -48,12 +46,10 @@ import {
 import BrandLogoBlock from "../components/mms/BrandLogoBlock";
 import Modal from "../components/mms/Modal";
 import UnitsTab from "../components/mms/UnitsTab";
-import BillingTab from "../components/mms/BillingTab";
+import AccountsTab from "../components/mms/AccountsTab";
 import MaintenanceTab from "../components/mms/MaintenanceTab";
 import AnnouncementsTab from "../components/mms/AnnouncementsTab";
-import UsersTab from "../components/mms/UsersTab";
 import SettingsTab from "../components/mms/SettingsTab";
-import AccountsTab from "../components/mms/AccountsTab";
 
 export default function App() {
   const [users, setUsers] = useState(INITIAL_USERS);
@@ -155,7 +151,7 @@ export default function App() {
       const savedUser = localStorage.getItem("mms_logged_user") || "";
       const savedTab = localStorage.getItem("mms_active_tab") || "overview";
       setLoggedInUserId(savedUser);
-      setActiveTab(savedTab);
+      setActiveTab(savedTab === "billing" ? "accounts" : savedTab === "users" ? "settings" : savedTab);
     }
     setAuthReady(true);
   }, []);
@@ -172,21 +168,22 @@ export default function App() {
       localStorage.setItem("mms_active_tab", tabName);
     }
     if (tabName !== "units") setUnitFilter("الكل");
-    if (tabName !== "billing") setInvoiceFilter("الكل");
+    if (tabName !== "accounts") setInvoiceFilter("الكل");
   }, []);
 
   const loadFromSupabase = useCallback(async () => {
     if (!supabase) return;
 
-    const [settingsRes, unitsRes, invoicesRes, ticketsRes, announcementsRes, usersRes, expensesRes] = await Promise.all([
-      supabase.from("mall_settings").select("*").eq("id", 1).maybeSingle(),
-      supabase.from("units").select("*"),
-      supabase.from("invoices").select("*"),
-      supabase.from("tickets").select("*"),
-      supabase.from("announcements").select("*").order("id", { ascending: false }),
-      supabase.from("portal_users").select("*"),
-      supabase.from("expenses").select("*").order("id", { ascending: false }),
-    ]);
+    const [settingsRes, unitsRes, invoicesRes, ticketsRes, announcementsRes, usersRes, expensesRes] =
+      await Promise.all([
+        supabase.from("mall_settings").select("*").eq("id", 1).maybeSingle(),
+        supabase.from("units").select("*"),
+        supabase.from("invoices").select("*"),
+        supabase.from("tickets").select("*"),
+        supabase.from("announcements").select("*").order("id", { ascending: false }),
+        supabase.from("portal_users").select("*"),
+        supabase.from("expenses").select("*").order("id", { ascending: false }),
+      ]);
 
     if (unitsRes.error || invoicesRes.error || ticketsRes.error || announcementsRes.error) {
       setNoticeMessage("تعذر قراءة بعض جداول Supabase؛ تأكد من إنشاء الجداول والصلاحيات.");
@@ -240,15 +237,12 @@ export default function App() {
   const handleFloorSelectionInAddUnit = (floorName) => {
     const matchedFloor = mallConfig.floors.find((f) => f.name === floorName);
     const nextCode = (matchedFloor?.code || "").trim();
-    const existingCodes = mallConfig.floors
-      .map((f) => (f.code || "").trim())
-      .filter(Boolean);
+    const existingCodes = mallConfig.floors.map((f) => (f.code || "").trim()).filter(Boolean);
 
     setNewUnit((prev) => {
       const currentId = prev.id.trim();
       const isEmptyOrJustPrefix =
-        !currentId ||
-        existingCodes.some((c) => currentId === c || currentId === `${c}-`);
+        !currentId || existingCodes.some((c) => currentId === c || currentId === `${c}-`);
 
       return {
         ...prev,
@@ -361,19 +355,35 @@ export default function App() {
 
   const dynamicKpis = useMemo(() => {
     const occupiedCount = units.length;
-    const occupancyRate = totalConfiguredUnits > 0 ? ((occupiedCount / totalConfiguredUnits) * 100).toFixed(1) : 0;
+    const occupancyRate =
+      totalConfiguredUnits > 0 ? ((occupiedCount / totalConfiguredUnits) * 100).toFixed(1) : 0;
     const totalBilled = invoices.reduce((sum, inv) => sum + (Number(inv.amount) || 0), 0);
-    const totalCollected = invoices.filter((i) => i.status === "مدفوع").reduce((sum, inv) => sum + (Number(inv.amount) || 0), 0);
-    const totalPending = invoices.filter((i) => i.status !== "مدفوع").reduce((sum, inv) => sum + (Number(inv.amount) || 0), 0);
+    const totalCollected = invoices
+      .filter((i) => i.status === "مدفوع")
+      .reduce((sum, inv) => sum + (Number(inv.amount) || 0), 0);
+    const totalPending = invoices
+      .filter((i) => i.status !== "مدفوع")
+      .reduce((sum, inv) => sum + (Number(inv.amount) || 0), 0);
     const openTicketsCount = tickets.filter((t) => t.status !== "resolved").length;
     const expiringLeasesCount = units.filter(
       (u) =>
         u.status.includes("تنبيه") ||
         (u.ownershipType === "مستأجر" && u.expireDate && u.expireDate.startsWith("2026-12")) ||
-        (u.ownershipType === "مالك" && u.isSubleased && u.subleaseExpireDate && u.subleaseExpireDate.startsWith("2026-12"))
+        (u.ownershipType === "مالك" &&
+          u.isSubleased &&
+          u.subleaseExpireDate &&
+          u.subleaseExpireDate.startsWith("2026-12"))
     ).length;
 
-    return { occupiedCount, occupancyRate, totalBilled, totalCollected, totalPending, openTicketsCount, expiringLeasesCount };
+    return {
+      occupiedCount,
+      occupancyRate,
+      totalBilled,
+      totalCollected,
+      totalPending,
+      openTicketsCount,
+      expiringLeasesCount,
+    };
   }, [units, invoices, tickets, totalConfiguredUnits]);
 
   const handleSaveSettings = async (e) => {
@@ -500,7 +510,8 @@ export default function App() {
       phone: unit.phone || "",
       portalPassword: unit.portalPassword || "1234",
       status: unit.status || "نشط",
-      maintenanceDeposit: unit.maintenanceDeposit !== undefined ? String(unit.maintenanceDeposit) : "0",
+      maintenanceDeposit:
+        unit.maintenanceDeposit !== undefined ? String(unit.maintenanceDeposit) : "0",
       contractHistory: Array.isArray(unit.contractHistory) ? unit.contractHistory : [],
       archiveCurrentContract: false,
       archiveReason: "انتهاء العقد / تغيير المشغل",
@@ -509,20 +520,25 @@ export default function App() {
 
   const handleSaveEditedUnit = async (e) => {
     e.preventDefault();
-    if (!editUnitForm || !editingUnitOriginalId || !editUnitForm.id.trim() || !editUnitForm.tenant.trim()) return;
+    if (!editUnitForm || !editingUnitOriginalId || !editUnitForm.id.trim() || !editUnitForm.tenant.trim())
+      return;
 
     const newId = editUnitForm.id.trim();
     const isOwner = editUnitForm.ownershipType === "مالك";
     const isSubleased = isOwner ? Boolean(editUnitForm.isSubleased) : false;
     const previousUnit = units.find((u) => u.id === editingUnitOriginalId);
 
-    let nextHistory = Array.isArray(editUnitForm.contractHistory) ? [...editUnitForm.contractHistory] : [];
+    let nextHistory = Array.isArray(editUnitForm.contractHistory)
+      ? [...editUnitForm.contractHistory]
+      : [];
     if (editUnitForm.archiveCurrentContract && previousUnit) {
       const today = new Date().toISOString().split("T")[0];
       const historyEntry = {
         id: `HIST-${Date.now()}`,
         partyName:
-          previousUnit.ownershipType === "مالك" && previousUnit.isSubleased && previousUnit.subtenantName
+          previousUnit.ownershipType === "مالك" &&
+          previousUnit.isSubleased &&
+          previousUnit.subtenantName
             ? `${previousUnit.tenant} (مؤجر لـ: ${previousUnit.subtenantName})`
             : previousUnit.tenant,
         ownershipType: previousUnit.ownershipType,
@@ -598,9 +614,13 @@ export default function App() {
   };
 
   const handleRequestDeleteUnit = (unit) => {
-    const unpaidInvoices = invoices.filter((inv) => inv.unitId === unit.id && inv.status !== "مدفوع");
+    const unpaidInvoices = invoices.filter(
+      (inv) => inv.unitId === unit.id && inv.status !== "مدفوع"
+    );
     const openOrUnpaidTickets = tickets.filter(
-      (t) => t.unitId === unit.id && (t.status !== "resolved" || (t.billingType === "خارج العقد" && !t.invoiceIssued))
+      (t) =>
+        t.unitId === unit.id &&
+        (t.status !== "resolved" || (t.billingType === "خارج العقد" && !t.invoiceIssued))
     );
 
     if (unpaidInvoices.length > 0 || openOrUnpaidTickets.length > 0) {
@@ -619,7 +639,9 @@ export default function App() {
     if (!newInvoice.unitId || !amountNum || amountNum <= 0) return;
 
     const matchedUnit = units.find((u) => u.id === newInvoice.unitId);
-    const invoiceId = `INV-2026-${String(invoices.length + 1).padStart(3, "0")}-${Math.floor(10 + Math.random() * 89)}`;
+    const invoiceId = `INV-2026-${String(invoices.length + 1).padStart(3, "0")}-${Math.floor(
+      10 + Math.random() * 89
+    )}`;
     const today = new Date().toISOString().split("T")[0];
 
     const invoiceRecord = {
@@ -638,15 +660,28 @@ export default function App() {
       await supabase.from("invoices").upsert(mapInvoiceToDb(invoiceRecord));
     }
 
-    setNewInvoice({ unitId: units[0]?.id || "", amount: "", type: "إيجار شهري", dueDate: "2026-12-05", status: "قيد الانتظار" });
+    setNewInvoice({
+      unitId: units[0]?.id || "",
+      amount: "",
+      type: "إيجار شهري",
+      dueDate: "2026-12-05",
+      status: "قيد الانتظار",
+    });
     setShowAddInvoiceModal(false);
   };
 
   const handlePayInvoice = async (invoiceId) => {
     const today = new Date().toISOString().split("T")[0];
-    setInvoices((prev) => prev.map((inv) => (inv.id === invoiceId ? { ...inv, status: "مدفوع", paymentDate: today } : inv)));
+    setInvoices((prev) =>
+      prev.map((inv) =>
+        inv.id === invoiceId ? { ...inv, status: "مدفوع", paymentDate: today } : inv
+      )
+    );
     if (supabase) {
-      await supabase.from("invoices").update({ status: "مدفوع", payment_date: today }).eq("id", invoiceId);
+      await supabase
+        .from("invoices")
+        .update({ status: "مدفوع", payment_date: today })
+        .eq("id", invoiceId);
     }
     setNoticeMessage(`تم تحصيل المطالبة ${invoiceId} وإدخال المبلغ في الخزينة.`);
   };
@@ -771,7 +806,9 @@ export default function App() {
       if (ticket.billingType === "خارج العقد") {
         const matchedUnit = units.find((u) => u.id === ticket.unitId);
         const partyName =
-          matchedUnit?.ownershipType === "مالك" && matchedUnit?.isSubleased && matchedUnit?.subtenantName
+          matchedUnit?.ownershipType === "مالك" &&
+          matchedUnit?.isSubleased &&
+          matchedUnit?.subtenantName
             ? `${matchedUnit.subtenantName} (وحدة ${ticket.unitId} - مالك: ${matchedUnit.tenant})`
             : matchedUnit?.tenant || `وحدة ${ticket.unitId}`;
 
@@ -879,7 +916,11 @@ export default function App() {
     const target = tickets.find((t) => t.id === ticketId);
     if (!target) return;
     if (newStatus === "resolved") return handleResolveAndIssueInvoice(ticketId);
-    if (newStatus === "in_progress" && target.billingType === "خارج العقد" && target.approvalStatus !== "موافق عليه") {
+    if (
+      newStatus === "in_progress" &&
+      target.billingType === "خارج العقد" &&
+      target.approvalStatus !== "موافق عليه"
+    ) {
       setNoticeMessage(`يرجى تسجيل موافقة العميل أولاً قبل توجيه الفني للبلاغ ${ticketId}.`);
       return;
     }
@@ -898,7 +939,8 @@ export default function App() {
       if (unitFilter === "الكل") return matchesSearch;
       if (unitFilter === "ملاك") return matchesSearch && u.ownershipType === "مالك";
       if (unitFilter === "مستأجرون") return matchesSearch && u.ownershipType !== "مالك";
-      if (unitFilter === "مؤجرة للغير") return matchesSearch && u.ownershipType === "مالك" && u.isSubleased;
+      if (unitFilter === "مؤجرة للغير")
+        return matchesSearch && u.ownershipType === "مالك" && u.isSubleased;
       if (unitFilter === "تنبيهات") return matchesSearch && u.status.includes("تنبيه");
       return matchesSearch && u.floor === unitFilter;
     });
@@ -907,19 +949,33 @@ export default function App() {
   const filteredInvoices = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return invoices.filter((i) => {
-      const matchesSearch = !q || i.tenant.toLowerCase().includes(q) || i.id.toLowerCase().includes(q) || i.unitId.toLowerCase().includes(q);
+      const matchesSearch =
+        !q ||
+        i.tenant.toLowerCase().includes(q) ||
+        i.id.toLowerCase().includes(q) ||
+        i.unitId.toLowerCase().includes(q);
       return invoiceFilter === "الكل" ? matchesSearch : matchesSearch && i.status === invoiceFilter;
     });
   }, [invoices, searchQuery, invoiceFilter]);
 
   const unitFilterOptions = useMemo(
-    () => ["الكل", "ملاك", "مستأجرون", "مؤجرة للغير", ...mallConfig.floors.map((f) => f.name), "تنبيهات"],
+    () => [
+      "الكل",
+      "ملاك",
+      "مستأجرون",
+      "مؤجرة للغير",
+      ...mallConfig.floors.map((f) => f.name),
+      "تنبيهات",
+    ],
     [mallConfig]
   );
 
   if (!authReady) {
     return (
-      <div dir="rtl" className="min-h-screen bg-[#070F1B] text-slate-400 flex items-center justify-center p-4 text-xs font-sans">
+      <div
+        dir="rtl"
+        className="min-h-screen bg-[#070F1B] text-slate-400 flex items-center justify-center p-4 text-xs font-sans"
+      >
         جاري تحميل الجلسة...
       </div>
     );
@@ -928,11 +984,17 @@ export default function App() {
   if (!currentUser) {
     const chosenUser = users.find((u) => u.id === selectedUserId) || users[0];
     return (
-      <div dir="rtl" className="min-h-screen bg-[#070F1B] text-slate-100 flex items-center justify-center p-4 font-sans">
+      <div
+        dir="rtl"
+        className="min-h-screen bg-[#070F1B] text-slate-100 flex items-center justify-center p-4 font-sans"
+      >
         <div className="bg-[#0B192C] border border-slate-800 rounded-2xl p-6 w-full max-w-md space-y-5 shadow-2xl">
           <div className="flex flex-col items-center border-b border-slate-800 pb-4 gap-3">
             <BrandLogoBlock compact />
-            <Link href="/portal" className="text-xs text-[#00D8F6] hover:underline inline-flex items-center gap-1">
+            <Link
+              href="/portal"
+              className="text-xs text-[#00D8F6] hover:underline inline-flex items-center gap-1"
+            >
               بوابة الوحدة <ExternalLink className="w-3 h-3" />
             </Link>
           </div>
@@ -1002,9 +1064,13 @@ export default function App() {
   }
 
   const perms = currentUser.permissions;
+  const canOpenSettings = perms.canManageSettings || perms.canManageUsers;
 
   return (
-    <div dir="rtl" className="min-h-screen bg-[#070F1B] text-slate-100 text-right flex flex-col md:flex-row selection:bg-[#00D8F6] selection:text-slate-950 font-sans">
+    <div
+      dir="rtl"
+      className="min-h-screen bg-[#070F1B] text-slate-100 text-right flex flex-col md:flex-row selection:bg-[#00D8F6] selection:text-slate-950 font-sans"
+    >
       <aside className="w-full md:w-72 bg-[#0B192C] border-b md:border-b-0 md:border-l border-slate-800 flex flex-col justify-between shrink-0">
         <div>
           <div className="p-5 border-b border-slate-800/80 bg-gradient-to-r from-[#0B192C] to-[#1E3E62]/30">
@@ -1022,24 +1088,27 @@ export default function App() {
           </div>
 
           <nav className="p-4 space-y-1.5">
-            <NavItem icon={<LayoutDashboard className="w-5 h-5" />} label="لوحة التحكم الرئيسية" active={activeTab === "overview"} onClick={() => handleSelectTab("overview")} />
-            <NavItem icon={<Building2 className="w-5 h-5" />} label="الوحدات والملاك والعقود" active={activeTab === "units"} onClick={() => handleSelectTab("units")} badge={units.length} />
-            {perms.canViewBilling && (
-              <NavItem
-                icon={<CreditCard className="w-5 h-5" />}
-                label="التحصيل والمطالبات"
-                active={activeTab === "billing"}
-                onClick={() => handleSelectTab("billing")}
-                badge={invoices.filter((i) => i.status !== "مدفوع").length}
-                badgeColor="bg-amber-500/20 text-amber-400 border-amber-500/30"
-              />
-            )}
+            <NavItem
+              icon={<LayoutDashboard className="w-5 h-5" />}
+              label="لوحة التحكم الرئيسية"
+              active={activeTab === "overview"}
+              onClick={() => handleSelectTab("overview")}
+            />
+            <NavItem
+              icon={<Building2 className="w-5 h-5" />}
+              label="الوحدات والملاك والعقود"
+              active={activeTab === "units"}
+              onClick={() => handleSelectTab("units")}
+              badge={units.length}
+            />
             {perms.canViewBilling && (
               <NavItem
                 icon={<Wallet className="w-5 h-5" />}
                 label="الحسابات والخزينة"
                 active={activeTab === "accounts"}
                 onClick={() => handleSelectTab("accounts")}
+                badge={invoices.filter((i) => i.status !== "مدفوع").length}
+                badgeColor="bg-amber-500/20 text-amber-400 border-amber-500/30"
               />
             )}
             <NavItem
@@ -1050,12 +1119,19 @@ export default function App() {
               badge={dynamicKpis.openTicketsCount}
               badgeColor="bg-amber-500/20 text-amber-400 border-amber-500/30"
             />
-            <NavItem icon={<BellRing className="w-5 h-5" />} label="التنبيهات والإعلانات" active={activeTab === "announcements"} onClick={() => handleSelectTab("announcements")} />
-            {perms.canManageUsers && (
-              <NavItem icon={<Users className="w-5 h-5" />} label="المستخدمون والصلاحيات" active={activeTab === "users"} onClick={() => handleSelectTab("users")} badge={users.length} />
-            )}
-            {perms.canManageSettings && (
-              <NavItem icon={<Settings className="w-5 h-5" />} label="الإعدادات" active={activeTab === "settings"} onClick={() => handleSelectTab("settings")} />
+            <NavItem
+              icon={<BellRing className="w-5 h-5" />}
+              label="التنبيهات والإعلانات"
+              active={activeTab === "announcements"}
+              onClick={() => handleSelectTab("announcements")}
+            />
+            {canOpenSettings && (
+              <NavItem
+                icon={<Settings className="w-5 h-5" />}
+                label="الإعدادات"
+                active={activeTab === "settings"}
+                onClick={() => handleSelectTab("settings")}
+              />
             )}
           </nav>
 
@@ -1106,7 +1182,11 @@ export default function App() {
                 className="w-full bg-[#070F1B] border border-slate-700/80 rounded-xl pr-10 pl-8 py-2 text-xs text-slate-200 focus:outline-none focus:border-[#00D8F6]"
               />
               {searchQuery && (
-                <button type="button" onClick={() => setSearchQuery("")} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white">
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery("")}
+                  className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                >
                   <X className="w-3.5 h-3.5" />
                 </button>
               )}
@@ -1115,12 +1195,20 @@ export default function App() {
 
           <div className="flex items-center gap-2.5 mr-auto sm:mr-0">
             {perms.canManageUnits && (
-              <button type="button" onClick={() => setShowAddUnitModal(true)} className="bg-gradient-to-r from-[#00D8F6] to-blue-600 text-slate-950 font-bold px-3.5 py-2 rounded-lg text-xs flex items-center gap-1.5 hover:brightness-110 transition">
+              <button
+                type="button"
+                onClick={() => setShowAddUnitModal(true)}
+                className="bg-gradient-to-r from-[#00D8F6] to-blue-600 text-slate-950 font-bold px-3.5 py-2 rounded-lg text-xs flex items-center gap-1.5 hover:brightness-110 transition"
+              >
                 <Plus className="w-4 h-4" /> وحدة جديدة
               </button>
             )}
             {perms.canManageAnnouncements && (
-              <button type="button" onClick={() => setShowAnnouncementModal(true)} className="bg-slate-800 text-slate-200 hover:bg-slate-700 border border-slate-700 px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1.5 transition">
+              <button
+                type="button"
+                onClick={() => setShowAnnouncementModal(true)}
+                className="bg-slate-800 text-slate-200 hover:bg-slate-700 border border-slate-700 px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1.5 transition"
+              >
                 <Send className="w-3.5 h-3.5 text-[#00D8F6]" /> إرسال تنبيه
               </button>
             )}
@@ -1130,7 +1218,13 @@ export default function App() {
         {noticeMessage && (
           <div className="mx-4 sm:mx-6 lg:mx-8 mt-4 bg-[#0B192C] border border-[#00D8F6]/40 text-slate-200 px-4 py-2.5 rounded-xl text-xs flex items-center justify-between gap-3">
             <span>{noticeMessage}</span>
-            <button type="button" onClick={() => setNoticeMessage("")} className="text-slate-400 hover:text-white text-xs shrink-0">إغلاق</button>
+            <button
+              type="button"
+              onClick={() => setNoticeMessage("")}
+              className="text-slate-400 hover:text-white text-xs shrink-0"
+            >
+              إغلاق
+            </button>
           </div>
         )}
 
@@ -1143,7 +1237,9 @@ export default function App() {
                     <Sparkles className="w-3 h-3" /> MMS • Mall Management System
                   </span>
                   <h2 className="text-2xl font-black text-white">لوحة تحكم {mallConfig.mallName}</h2>
-                  <p className="text-slate-300 text-xs mt-1">متابعة لحظية للوحدات والتحصيل والصيانة عبر نظام MMS.</p>
+                  <p className="text-slate-300 text-xs mt-1">
+                    متابعة لحظية للوحدات والتحصيل والصيانة عبر نظام MMS.
+                  </p>
                 </div>
                 <div className="flex items-center gap-2 text-xs bg-[#070F1B]/70 p-3 rounded-xl border border-slate-700/50">
                   <Calendar className="w-4 h-4 text-[#00D8F6]" />
@@ -1215,33 +1311,29 @@ export default function App() {
             />
           )}
 
-          {activeTab === "billing" && perms.canViewBilling && (
-            <BillingTab
-              dynamicKpis={dynamicKpis}
-              filteredInvoices={filteredInvoices}
-              invoiceFilter={invoiceFilter}
-              setInvoiceFilter={setInvoiceFilter}
-              perms={perms}
-              onOpenAddModal={() => setShowAddInvoiceModal(true)}
-              onPayInvoice={handlePayInvoice}
-              onSelectInvoice={(inv) => {
-                setSelectedInvoice(inv);
-                setShowInvoiceModal(true);
-              }}
-              onRequestDelete={(id) => setDeleteTarget({ kind: "invoice", id, label: `السجل ${id}` })}
-            />
-          )}
-
           {activeTab === "accounts" && perms.canViewBilling && (
             <AccountsTab
               invoices={invoices}
               tickets={tickets}
               units={units}
               expenses={expenses}
+              dynamicKpis={dynamicKpis}
+              filteredInvoices={filteredInvoices}
+              invoiceFilter={invoiceFilter}
+              setInvoiceFilter={setInvoiceFilter}
               perms={perms}
               onAddExpense={handleAddExpense}
               onRequestDeleteExpense={(id, title) =>
                 setDeleteTarget({ kind: "expense", id, label: `سند الصرف "${title}"` })
+              }
+              onOpenAddInvoiceModal={() => setShowAddInvoiceModal(true)}
+              onPayInvoice={handlePayInvoice}
+              onSelectInvoice={(inv) => {
+                setSelectedInvoice(inv);
+                setShowInvoiceModal(true);
+              }}
+              onRequestDeleteInvoice={(id) =>
+                setDeleteTarget({ kind: "invoice", id, label: `السجل ${id}` })
               }
             />
           )}
@@ -1255,7 +1347,9 @@ export default function App() {
               onEvaluateTicket={handleEvaluateTicket}
               onApproveClient={handleClientApproveTicket}
               onResolveAndInvoice={handleResolveAndIssueInvoice}
-              onRequestDelete={(id) => setDeleteTarget({ kind: "ticket", id, label: `البلاغ ${id}` })}
+              onRequestDelete={(id) =>
+                setDeleteTarget({ kind: "ticket", id, label: `البلاغ ${id}` })
+              }
             />
           )}
 
@@ -1264,12 +1358,18 @@ export default function App() {
               announcements={announcements}
               perms={perms}
               onOpenAddModal={() => setShowAnnouncementModal(true)}
-              onRequestDelete={(id, title) => setDeleteTarget({ kind: "announcement", id, label: `التنبيه "${title}"` })}
+              onRequestDelete={(id, title) =>
+                setDeleteTarget({ kind: "announcement", id, label: `التنبيه "${title}"` })
+              }
             />
           )}
 
-          {activeTab === "users" && perms.canManageUsers && (
-            <UsersTab
+          {activeTab === "settings" && canOpenSettings && (
+            <SettingsTab
+              draftConfig={draftConfig}
+              setDraftConfig={setDraftConfig}
+              onSaveSettings={handleSaveSettings}
+              onAddFloorRow={handleAddFloorRow}
               users={users}
               currentUser={currentUser}
               perms={perms}
@@ -1277,22 +1377,14 @@ export default function App() {
               setNewUserForm={setNewUserForm}
               onCreateUser={handleCreateUser}
               onToggleUserPermission={handleToggleUserPermission}
-              onRequestDelete={(id, name) => setDeleteTarget({ kind: "user", id, label: `المستخدم ${name}` })}
-            />
-          )}
-
-          {activeTab === "settings" && perms.canManageSettings && (
-            <SettingsTab
-              draftConfig={draftConfig}
-              setDraftConfig={setDraftConfig}
-              onSaveSettings={handleSaveSettings}
-              onAddFloorRow={handleAddFloorRow}
+              onRequestDeleteUser={(id, name) =>
+                setDeleteTarget({ kind: "user", id, label: `المستخدم ${name}` })
+              }
             />
           )}
         </div>
       </main>
 
-      {/* المودالات العامة */}
       {deleteTarget && (
         <Modal title="تأكيد الحذف" onClose={() => setDeleteTarget(null)}>
           <div className="space-y-4 text-xs">
@@ -1300,8 +1392,20 @@ export default function App() {
               هل أنت متأكد من حذف <strong className="text-rose-400">{deleteTarget.label}</strong>؟
             </p>
             <div className="pt-2 flex items-center justify-end gap-2">
-              <button type="button" onClick={() => setDeleteTarget(null)} className="px-4 py-2 rounded-xl text-slate-400 hover:bg-slate-800">إلغاء</button>
-              <button type="button" onClick={confirmDelete} className="bg-rose-500 hover:bg-rose-600 text-white font-bold px-5 py-2 rounded-xl">تأكيد الحذف</button>
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                className="px-4 py-2 rounded-xl text-slate-400 hover:bg-slate-800"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                onClick={confirmDelete}
+                className="bg-rose-500 hover:bg-rose-600 text-white font-bold px-5 py-2 rounded-xl"
+              >
+                تأكيد الحذف
+              </button>
             </div>
           </div>
         </Modal>
@@ -1326,7 +1430,9 @@ export default function App() {
                 </select>
               </div>
               <div>
-                <label className="block text-slate-400 mb-1 font-semibold">رقم الوحدة (كود الدور + الرقم)</label>
+                <label className="block text-slate-400 mb-1 font-semibold">
+                  رقم الوحدة (كود الدور + الرقم)
+                </label>
                 <input
                   required
                   type="text"
@@ -1343,7 +1449,9 @@ export default function App() {
                 <label className="block text-slate-400 mb-1 font-semibold">الصفة</label>
                 <select
                   value={newUnit.ownershipType}
-                  onChange={(e) => setNewUnit({ ...newUnit, ownershipType: e.target.value, isSubleased: false })}
+                  onChange={(e) =>
+                    setNewUnit({ ...newUnit, ownershipType: e.target.value, isSubleased: false })
+                  }
                   className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
                 >
                   <option value="مستأجر">مستأجر</option>
@@ -1367,41 +1475,84 @@ export default function App() {
             <div className="grid grid-cols-3 gap-3">
               <div>
                 <label className="block text-slate-400 mb-1 font-semibold">رقم التواصل</label>
-                <input type="text" value={newUnit.phone} onChange={(e) => setNewUnit({ ...newUnit, phone: e.target.value })} className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200" />
+                <input
+                  type="text"
+                  value={newUnit.phone}
+                  onChange={(e) => setNewUnit({ ...newUnit, phone: e.target.value })}
+                  className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
+                />
               </div>
               <div>
                 <label className="block text-slate-400 mb-1 font-semibold">باسورد البوابة</label>
-                <input required type="text" value={newUnit.portalPassword} onChange={(e) => setNewUnit({ ...newUnit, portalPassword: e.target.value })} placeholder="1234" className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200" />
+                <input
+                  required
+                  type="text"
+                  value={newUnit.portalPassword}
+                  onChange={(e) => setNewUnit({ ...newUnit, portalPassword: e.target.value })}
+                  placeholder="1234"
+                  className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
+                />
               </div>
               <div>
-                <label className="block text-slate-400 mb-1 font-semibold">وديعة الصيانة (10% من الشراء)</label>
-                <input type="number" value={newUnit.maintenanceDeposit} onChange={(e) => setNewUnit({ ...newUnit, maintenanceDeposit: e.target.value })} className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200" />
+                <label className="block text-slate-400 mb-1 font-semibold">
+                  وديعة الصيانة (10% من الشراء)
+                </label>
+                <input
+                  type="number"
+                  value={newUnit.maintenanceDeposit}
+                  onChange={(e) =>
+                    setNewUnit({ ...newUnit, maintenanceDeposit: e.target.value })
+                  }
+                  className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
+                />
               </div>
             </div>
 
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-slate-400 mb-1 font-semibold">القطاع</label>
-                <select value={newUnit.type} onChange={(e) => setNewUnit({ ...newUnit, type: e.target.value })} className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200">
+                <select
+                  value={newUnit.type}
+                  onChange={(e) => setNewUnit({ ...newUnit, type: e.target.value })}
+                  className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
+                >
                   <option value="تجاري">تجاري</option>
                   <option value="إداري">إداري</option>
                 </select>
               </div>
               <div>
                 <label className="block text-slate-400 mb-1 font-semibold">المساحة</label>
-                <input type="text" value={newUnit.area} onChange={(e) => setNewUnit({ ...newUnit, area: e.target.value })} placeholder="100 م²" className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200" />
+                <input
+                  type="text"
+                  value={newUnit.area}
+                  onChange={(e) => setNewUnit({ ...newUnit, area: e.target.value })}
+                  placeholder="100 م²"
+                  className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
+                />
               </div>
             </div>
 
             {newUnit.ownershipType === "مستأجر" ? (
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-slate-400 mb-1 font-semibold">الإيجار الشهري (ج.م)</label>
-                  <input type="number" value={newUnit.rent} onChange={(e) => setNewUnit({ ...newUnit, rent: e.target.value })} className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200" />
+                  <label className="block text-slate-400 mb-1 font-semibold">
+                    الإيجار الشهري (ج.م)
+                  </label>
+                  <input
+                    type="number"
+                    value={newUnit.rent}
+                    onChange={(e) => setNewUnit({ ...newUnit, rent: e.target.value })}
+                    className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
+                  />
                 </div>
                 <div>
                   <label className="block text-slate-400 mb-1 font-semibold">نهاية العقد</label>
-                  <input type="date" value={newUnit.expireDate} onChange={(e) => setNewUnit({ ...newUnit, expireDate: e.target.value })} className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200" />
+                  <input
+                    type="date"
+                    value={newUnit.expireDate}
+                    onChange={(e) => setNewUnit({ ...newUnit, expireDate: e.target.value })}
+                    className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
+                  />
                 </div>
               </div>
             ) : (
@@ -1418,17 +1569,47 @@ export default function App() {
 
                 {newUnit.isSubleased && (
                   <div className="grid grid-cols-3 gap-2">
-                    <input type="text" value={newUnit.subtenantName} onChange={(e) => setNewUnit({ ...newUnit, subtenantName: e.target.value })} placeholder="المستأجر" className="bg-[#0B192C] border border-slate-700 rounded-lg p-2 text-slate-200" />
-                    <input type="number" value={newUnit.subleaseRent} onChange={(e) => setNewUnit({ ...newUnit, subleaseRent: e.target.value })} placeholder="قيمة الإيجار" className="bg-[#0B192C] border border-slate-700 rounded-lg p-2 text-slate-200" />
-                    <input type="date" value={newUnit.subleaseExpireDate} onChange={(e) => setNewUnit({ ...newUnit, subleaseExpireDate: e.target.value })} className="bg-[#0B192C] border border-slate-700 rounded-lg p-2 text-slate-200" />
+                    <input
+                      type="text"
+                      value={newUnit.subtenantName}
+                      onChange={(e) => setNewUnit({ ...newUnit, subtenantName: e.target.value })}
+                      placeholder="المستأجر"
+                      className="bg-[#0B192C] border border-slate-700 rounded-lg p-2 text-slate-200"
+                    />
+                    <input
+                      type="number"
+                      value={newUnit.subleaseRent}
+                      onChange={(e) => setNewUnit({ ...newUnit, subleaseRent: e.target.value })}
+                      placeholder="قيمة الإيجار"
+                      className="bg-[#0B192C] border border-slate-700 rounded-lg p-2 text-slate-200"
+                    />
+                    <input
+                      type="date"
+                      value={newUnit.subleaseExpireDate}
+                      onChange={(e) =>
+                        setNewUnit({ ...newUnit, subleaseExpireDate: e.target.value })
+                      }
+                      className="bg-[#0B192C] border border-slate-700 rounded-lg p-2 text-slate-200"
+                    />
                   </div>
                 )}
               </div>
             )}
 
             <div className="pt-2 flex items-center justify-end gap-2">
-              <button type="button" onClick={() => setShowAddUnitModal(false)} className="px-4 py-2 rounded-xl text-slate-400 hover:bg-slate-800">إلغاء</button>
-              <button type="submit" className="bg-[#00D8F6] text-slate-950 font-bold px-5 py-2 rounded-xl hover:brightness-110">حفظ الوحدة</button>
+              <button
+                type="button"
+                onClick={() => setShowAddUnitModal(false)}
+                className="px-4 py-2 rounded-xl text-slate-400 hover:bg-slate-800"
+              >
+                إلغاء
+              </button>
+              <button
+                type="submit"
+                className="bg-[#00D8F6] text-slate-950 font-bold px-5 py-2 rounded-xl hover:brightness-110"
+              >
+                حفظ الوحدة
+              </button>
             </div>
           </form>
         </Modal>
@@ -1442,17 +1623,32 @@ export default function App() {
             setEditUnitForm(null);
           }}
         >
-          <form onSubmit={handleSaveEditedUnit} className="space-y-4 text-xs max-h-[75vh] overflow-y-auto pl-1">
+          <form
+            onSubmit={handleSaveEditedUnit}
+            className="space-y-4 text-xs max-h-[75vh] overflow-y-auto pl-1"
+          >
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-slate-400 mb-1 font-semibold">رقم الوحدة</label>
-                <input required type="text" value={editUnitForm.id} onChange={(e) => setEditUnitForm({ ...editUnitForm, id: e.target.value })} className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200" />
+                <input
+                  required
+                  type="text"
+                  value={editUnitForm.id}
+                  onChange={(e) => setEditUnitForm({ ...editUnitForm, id: e.target.value })}
+                  className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
+                />
               </div>
               <div>
                 <label className="block text-slate-400 mb-1 font-semibold">الدور</label>
-                <select value={editUnitForm.floor} onChange={(e) => setEditUnitForm({ ...editUnitForm, floor: e.target.value })} className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200">
+                <select
+                  value={editUnitForm.floor}
+                  onChange={(e) => setEditUnitForm({ ...editUnitForm, floor: e.target.value })}
+                  className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
+                >
                   {mallConfig.floors.map((f) => (
-                    <option key={f.id} value={f.name}>{f.name} ({f.code})</option>
+                    <option key={f.id} value={f.name}>
+                      {f.name} ({f.code})
+                    </option>
                   ))}
                 </select>
               </div>
@@ -1461,11 +1657,24 @@ export default function App() {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-slate-400 mb-1 font-semibold">الاسم</label>
-                <input required type="text" value={editUnitForm.tenant} onChange={(e) => setEditUnitForm({ ...editUnitForm, tenant: e.target.value })} className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200" />
+                <input
+                  required
+                  type="text"
+                  value={editUnitForm.tenant}
+                  onChange={(e) => setEditUnitForm({ ...editUnitForm, tenant: e.target.value })}
+                  className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
+                />
               </div>
               <div>
                 <label className="block text-slate-400 mb-1 font-semibold">وديعة الصيانة</label>
-                <input type="number" value={editUnitForm.maintenanceDeposit} onChange={(e) => setEditUnitForm({ ...editUnitForm, maintenanceDeposit: e.target.value })} className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200" />
+                <input
+                  type="number"
+                  value={editUnitForm.maintenanceDeposit}
+                  onChange={(e) =>
+                    setEditUnitForm({ ...editUnitForm, maintenanceDeposit: e.target.value })
+                  }
+                  className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
+                />
               </div>
             </div>
 
@@ -1474,26 +1683,47 @@ export default function App() {
                 <input
                   type="checkbox"
                   checked={Boolean(editUnitForm.archiveCurrentContract)}
-                  onChange={(e) => setEditUnitForm({ ...editUnitForm, archiveCurrentContract: e.target.checked })}
+                  onChange={(e) =>
+                    setEditUnitForm({ ...editUnitForm, archiveCurrentContract: e.target.checked })
+                  }
                 />
                 <Archive className="w-3.5 h-3.5" />
                 <span>أرشفة العقد / التشغيل السابق في السجل التاريخي</span>
               </label>
-              {Array.isArray(editUnitForm.contractHistory) && editUnitForm.contractHistory.length > 0 && (
-                <div className="pt-2 border-t border-slate-800 space-y-1">
-                  {editUnitForm.contractHistory.map((h) => (
-                    <div key={h.id} className="text-[10px] text-slate-300 flex justify-between">
-                      <span>{h.partyName} ({h.archivedAt})</span>
-                      <span className="text-emerald-400">{Number(h.amount || 0).toLocaleString()} ج.م</span>
-                    </div>
-                  ))}
-                </div>
-              )}
+              {Array.isArray(editUnitForm.contractHistory) &&
+                editUnitForm.contractHistory.length > 0 && (
+                  <div className="pt-2 border-t border-slate-800 space-y-1">
+                    {editUnitForm.contractHistory.map((h) => (
+                      <div key={h.id} className="text-[10px] text-slate-300 flex justify-between">
+                        <span>
+                          {h.partyName} ({h.archivedAt})
+                        </span>
+                        <span className="text-emerald-400">
+                          {Number(h.amount || 0).toLocaleString()} ج.م
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
             </div>
 
             <div className="pt-2 flex items-center justify-end gap-2">
-              <button type="button" onClick={() => { setEditingUnitOriginalId(null); setEditUnitForm(null); }} className="px-4 py-2 rounded-xl text-slate-400 hover:bg-slate-800">إلغاء</button>
-              <button type="submit" className="bg-[#00D8F6] text-slate-950 font-bold px-5 py-2 rounded-xl">حفظ التعديلات</button>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingUnitOriginalId(null);
+                  setEditUnitForm(null);
+                }}
+                className="px-4 py-2 rounded-xl text-slate-400 hover:bg-slate-800"
+              >
+                إلغاء
+              </button>
+              <button
+                type="submit"
+                className="bg-[#00D8F6] text-slate-950 font-bold px-5 py-2 rounded-xl"
+              >
+                حفظ التعديلات
+              </button>
             </div>
           </form>
         </Modal>
@@ -1504,31 +1734,60 @@ export default function App() {
           <form onSubmit={handleAddInvoice} className="space-y-4 text-xs">
             <div>
               <label className="block text-slate-400 mb-1 font-semibold">الوحدة</label>
-              <select value={newInvoice.unitId} onChange={(e) => setNewInvoice({ ...newInvoice, unitId: e.target.value })} className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200">
+              <select
+                value={newInvoice.unitId}
+                onChange={(e) => setNewInvoice({ ...newInvoice, unitId: e.target.value })}
+                className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
+              >
                 <option value="">اختر الوحدة...</option>
                 {units.map((u) => (
-                  <option key={u.id} value={u.id}>{u.id} - {u.tenant}</option>
+                  <option key={u.id} value={u.id}>
+                    {u.id} - {u.tenant}
+                  </option>
                 ))}
               </select>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-slate-400 mb-1 font-semibold">المبلغ (ج.م)</label>
-                <input required type="number" min="1" value={newInvoice.amount} onChange={(e) => setNewInvoice({ ...newInvoice, amount: e.target.value })} className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200" />
+                <input
+                  required
+                  type="number"
+                  min="1"
+                  value={newInvoice.amount}
+                  onChange={(e) => setNewInvoice({ ...newInvoice, amount: e.target.value })}
+                  className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
+                />
               </div>
               <div>
                 <label className="block text-slate-400 mb-1 font-semibold">البيان</label>
-                <input required type="text" value={newInvoice.type} onChange={(e) => setNewInvoice({ ...newInvoice, type: e.target.value })} className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200" />
+                <input
+                  required
+                  type="text"
+                  value={newInvoice.type}
+                  onChange={(e) => setNewInvoice({ ...newInvoice, type: e.target.value })}
+                  className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
+                />
               </div>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-slate-400 mb-1 font-semibold">الاستحقاق</label>
-                <input required type="date" value={newInvoice.dueDate} onChange={(e) => setNewInvoice({ ...newInvoice, dueDate: e.target.value })} className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200" />
+                <input
+                  required
+                  type="date"
+                  value={newInvoice.dueDate}
+                  onChange={(e) => setNewInvoice({ ...newInvoice, dueDate: e.target.value })}
+                  className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
+                />
               </div>
               <div>
                 <label className="block text-slate-400 mb-1 font-semibold">الحالة</label>
-                <select value={newInvoice.status} onChange={(e) => setNewInvoice({ ...newInvoice, status: e.target.value })} className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200">
+                <select
+                  value={newInvoice.status}
+                  onChange={(e) => setNewInvoice({ ...newInvoice, status: e.target.value })}
+                  className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
+                >
                   <option value="قيد الانتظار">مطالبة (غير محصلة)</option>
                   <option value="متأخر">مطالبة متأخرة</option>
                   <option value="مدفوع">محصّل (في الخزينة)</option>
@@ -1536,8 +1795,19 @@ export default function App() {
               </div>
             </div>
             <div className="pt-2 flex justify-end gap-2">
-              <button type="button" onClick={() => setShowAddInvoiceModal(false)} className="px-4 py-2 rounded-xl text-slate-400 hover:bg-slate-800">إلغاء</button>
-              <button type="submit" className="bg-[#00D8F6] text-slate-950 font-bold px-5 py-2 rounded-xl">حفظ</button>
+              <button
+                type="button"
+                onClick={() => setShowAddInvoiceModal(false)}
+                className="px-4 py-2 rounded-xl text-slate-400 hover:bg-slate-800"
+              >
+                إلغاء
+              </button>
+              <button
+                type="submit"
+                className="bg-[#00D8F6] text-slate-950 font-bold px-5 py-2 rounded-xl"
+              >
+                حفظ
+              </button>
             </div>
           </form>
         </Modal>
@@ -1549,16 +1819,26 @@ export default function App() {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-slate-400 mb-1 font-semibold">الوحدة</label>
-                <select value={newTicket.unitId} onChange={(e) => setNewTicket({ ...newTicket, unitId: e.target.value })} className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200">
+                <select
+                  value={newTicket.unitId}
+                  onChange={(e) => setNewTicket({ ...newTicket, unitId: e.target.value })}
+                  className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
+                >
                   <option value="">اختر الوحدة...</option>
                   {units.map((u) => (
-                    <option key={u.id} value={u.id}>{u.id} - {u.tenant}</option>
+                    <option key={u.id} value={u.id}>
+                      {u.id} - {u.tenant}
+                    </option>
                   ))}
                 </select>
               </div>
               <div>
                 <label className="block text-slate-400 mb-1 font-semibold">الأولوية</label>
-                <select value={newTicket.priority} onChange={(e) => setNewTicket({ ...newTicket, priority: e.target.value })} className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200">
+                <select
+                  value={newTicket.priority}
+                  onChange={(e) => setNewTicket({ ...newTicket, priority: e.target.value })}
+                  className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
+                >
                   <option value="منخفض">منخفض</option>
                   <option value="متوسط">متوسط</option>
                   <option value="عاجل">عاجل</option>
@@ -1567,11 +1847,28 @@ export default function App() {
             </div>
             <div>
               <label className="block text-slate-400 mb-1 font-semibold">وصف العطل</label>
-              <input required type="text" value={newTicket.title} onChange={(e) => setNewTicket({ ...newTicket, title: e.target.value })} className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200" />
+              <input
+                required
+                type="text"
+                value={newTicket.title}
+                onChange={(e) => setNewTicket({ ...newTicket, title: e.target.value })}
+                className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
+              />
             </div>
             <div className="pt-2 flex justify-end gap-2">
-              <button type="button" onClick={() => setShowAddTicketModal(false)} className="px-4 py-2 rounded-xl text-slate-400 hover:bg-slate-800">إلغاء</button>
-              <button type="submit" className="bg-[#00D8F6] text-slate-950 font-bold px-5 py-2 rounded-xl">حفظ البلاغ</button>
+              <button
+                type="button"
+                onClick={() => setShowAddTicketModal(false)}
+                className="px-4 py-2 rounded-xl text-slate-400 hover:bg-slate-800"
+              >
+                إلغاء
+              </button>
+              <button
+                type="submit"
+                className="bg-[#00D8F6] text-slate-950 font-bold px-5 py-2 rounded-xl"
+              >
+                حفظ البلاغ
+              </button>
             </div>
           </form>
         </Modal>
@@ -1582,19 +1879,33 @@ export default function App() {
           <div className="bg-white text-slate-900 p-6 rounded-xl space-y-4 text-right font-sans text-xs">
             <div className="flex items-center justify-between border-b pb-3">
               <div>
-                <h3 className="text-lg font-black text-[#0B192C]">{selectedInvoice.status === "مدفوع" ? "إيصال سداد" : "بيان مطالبة"}</h3>
+                <h3 className="text-lg font-black text-[#0B192C]">
+                  {selectedInvoice.status === "مدفوع" ? "إيصال سداد" : "بيان مطالبة"}
+                </h3>
                 <p className="text-slate-500">{mallConfig.mallName}</p>
               </div>
               <span className="font-mono font-bold">{selectedInvoice.id}</span>
             </div>
             <div className="space-y-1">
-              <p><strong>الوحدة / الجهة:</strong> {selectedInvoice.unitId} — {selectedInvoice.tenant}</p>
-              <p><strong>البيان:</strong> {selectedInvoice.type}</p>
-              <p><strong>المبلغ:</strong> {selectedInvoice.amount.toLocaleString()} ج.م</p>
-              <p><strong>الحالة:</strong> {selectedInvoice.status}</p>
+              <p>
+                <strong>الوحدة / الجهة:</strong> {selectedInvoice.unitId} — {selectedInvoice.tenant}
+              </p>
+              <p>
+                <strong>البيان:</strong> {selectedInvoice.type}
+              </p>
+              <p>
+                <strong>المبلغ:</strong> {selectedInvoice.amount.toLocaleString()} ج.م
+              </p>
+              <p>
+                <strong>الحالة:</strong> {selectedInvoice.status}
+              </p>
             </div>
             <div className="flex justify-end pt-2">
-              <button type="button" onClick={() => window.print()} className="bg-[#0B192C] text-white px-4 py-2 rounded-lg font-bold inline-flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="bg-[#0B192C] text-white px-4 py-2 rounded-lg font-bold inline-flex items-center gap-1.5"
+              >
                 <Printer className="w-3.5 h-3.5 text-[#00D8F6]" /> طباعة
               </button>
             </div>
@@ -1607,26 +1918,57 @@ export default function App() {
           <form onSubmit={handleAddAnnouncement} className="space-y-4 text-xs">
             <div>
               <label className="block text-slate-400 mb-1 font-semibold">العنوان</label>
-              <input required type="text" value={newAnnouncement.title} onChange={(e) => setNewAnnouncement({ ...newAnnouncement, title: e.target.value })} className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200" />
+              <input
+                required
+                type="text"
+                value={newAnnouncement.title}
+                onChange={(e) => setNewAnnouncement({ ...newAnnouncement, title: e.target.value })}
+                className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
+              />
             </div>
             <div>
               <label className="block text-slate-400 mb-1 font-semibold">النص</label>
-              <textarea required rows={3} value={newAnnouncement.content} onChange={(e) => setNewAnnouncement({ ...newAnnouncement, content: e.target.value })} className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200" />
+              <textarea
+                required
+                rows={3}
+                value={newAnnouncement.content}
+                onChange={(e) => setNewAnnouncement({ ...newAnnouncement, content: e.target.value })}
+                className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
+              />
             </div>
             <div className="grid grid-cols-2 gap-3">
-              <select value={newAnnouncement.priority} onChange={(e) => setNewAnnouncement({ ...newAnnouncement, priority: e.target.value })} className="bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200">
+              <select
+                value={newAnnouncement.priority}
+                onChange={(e) => setNewAnnouncement({ ...newAnnouncement, priority: e.target.value })}
+                className="bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
+              >
                 <option value="عادي">عادي</option>
                 <option value="هام">هام</option>
               </select>
-              <select value={newAnnouncement.target} onChange={(e) => setNewAnnouncement({ ...newAnnouncement, target: e.target.value })} className="bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200">
+              <select
+                value={newAnnouncement.target}
+                onChange={(e) => setNewAnnouncement({ ...newAnnouncement, target: e.target.value })}
+                className="bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
+              >
                 <option value="جميع المستأجرين">جميع المستأجرين</option>
                 <option value="القطاع التجاري">القطاع التجاري</option>
                 <option value="القطاع الإداري">القطاع الإداري</option>
               </select>
             </div>
             <div className="pt-2 flex justify-end gap-2">
-              <button type="button" onClick={() => setShowAnnouncementModal(false)} className="px-4 py-2 rounded-xl text-slate-400 hover:bg-slate-800">إلغاء</button>
-              <button type="submit" className="bg-[#00D8F6] text-slate-950 font-bold px-5 py-2 rounded-xl">إرسال</button>
+              <button
+                type="button"
+                onClick={() => setShowAnnouncementModal(false)}
+                className="px-4 py-2 rounded-xl text-slate-400 hover:bg-slate-800"
+              >
+                إلغاء
+              </button>
+              <button
+                type="submit"
+                className="bg-[#00D8F6] text-slate-950 font-bold px-5 py-2 rounded-xl"
+              >
+                إرسال
+              </button>
             </div>
           </form>
         </Modal>
@@ -1637,13 +1979,25 @@ export default function App() {
 
 function NavItem({ icon, label, active, onClick, badge, badgeColor }) {
   return (
-    <button type="button" onClick={onClick} className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all ${active ? "bg-gradient-to-r from-[#00D8F6] to-blue-600 text-slate-950 font-bold" : "text-slate-300 hover:bg-slate-800/60 hover:text-white"}`}>
+    <button
+      type="button"
+      onClick={onClick}
+      className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all ${
+        active
+          ? "bg-gradient-to-r from-[#00D8F6] to-blue-600 text-slate-950 font-bold"
+          : "text-slate-300 hover:bg-slate-800/60 hover:text-white"
+      }`}
+    >
       <div className="flex items-center gap-3">
         {icon}
         <span>{label}</span>
       </div>
       {badge !== undefined && (
-        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${badgeColor || "bg-slate-800 text-slate-200 border-slate-700"}`}>
+        <span
+          className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+            badgeColor || "bg-slate-800 text-slate-200 border-slate-700"
+          }`}
+        >
           {badge}
         </span>
       )}
@@ -1663,7 +2017,17 @@ function KpiCard({ title, value, subtext, icon, badge, badgeType }) {
         <p className="text-[11px] text-slate-400 mt-0.5">{subtext}</p>
       </div>
       <div className="pt-2 border-t border-slate-800/80">
-        <span className={`text-[10px] px-2 py-0.5 rounded font-bold ${badgeType === "success" ? "bg-emerald-500/10 text-emerald-400" : badgeType === "warning" ? "bg-amber-500/10 text-amber-400" : badgeType === "danger" ? "bg-rose-500/10 text-rose-400" : "bg-slate-800 text-slate-300"}`}>
+        <span
+          className={`text-[10px] px-2 py-0.5 rounded font-bold ${
+            badgeType === "success"
+              ? "bg-emerald-500/10 text-emerald-400"
+              : badgeType === "warning"
+                ? "bg-amber-500/10 text-amber-400"
+                : badgeType === "danger"
+                  ? "bg-rose-500/10 text-rose-400"
+                  : "bg-slate-800 text-slate-300"
+          }`}
+        >
           {badge}
         </span>
       </div>
