@@ -322,10 +322,17 @@ export default function App() {
     setExpenses((prev) => [newRecord, ...prev]);
 
     if (supabase) {
-      await supabase.from("expenses").upsert(mapExpenseToDb(newRecord));
+      const { error } = await supabase.from("expenses").upsert(mapExpenseToDb(newRecord));
+      if (error) {
+        setNoticeMessage(`تم تسجيل المصروف محلياً لكن فشل الحفظ في Supabase: ${error.message}`);
+        return true;
+      }
     }
 
-    setNoticeMessage(`تم تسجيل المصروف "${newRecord.title}" بقيمة ${newRecord.amount} ج.م.`);
+    setNoticeMessage(
+      `تم تسجيل المصروف "${newRecord.title}" بقيمة ${Number(newRecord.amount).toLocaleString()} ج.م.`
+    );
+    return true;
   };
 
   const handleCreateUser = async (e) => {
