@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { Settings, Save, Plus, Users, Trash2 } from "lucide-react";
+import { Settings, Save, Plus, Users, Trash2, KeyRound, Check } from "lucide-react";
 import { ALL_PERMISSION_KEYS } from "../../lib/mmsData";
 
 export default function SettingsTab({
@@ -17,8 +17,37 @@ export default function SettingsTab({
   onCreateUser,
   onToggleUserPermission,
   onRequestDeleteUser,
+  onChangeOwnPassword,
+  onChangeUserPassword,
 }) {
-  const [section, setSection] = useState("all"); // all | mall | users
+  const [section, setSection] = useState("all"); // all | mall | users | my_profile
+  const [myOldPass, setMyOldPass] = useState("");
+  const [myNewPass, setMyNewPass] = useState("");
+  const [myPassStatus, setMyPassStatus] = useState("");
+
+  const [editingPassUserId, setEditingPassUserId] = useState(null);
+  const [tempUserPass, setTempUserPass] = useState("");
+
+  const handleMyPasswordSubmit = async (e) => {
+    e.preventDefault();
+    if (!myNewPass.trim()) return;
+    const success = await onChangeOwnPassword(myOldPass, myNewPass.trim());
+    if (success) {
+      setMyPassStatus("تم تغيير كلمة المرور بنجاح!");
+      setMyOldPass("");
+      setMyNewPass("");
+      setTimeout(() => setMyPassStatus(""), 3000);
+    } else {
+      setMyPassStatus("كلمة المرور القديمة غير صحيحة.");
+    }
+  };
+
+  const handleSaveUserPassword = async (userId) => {
+    if (!tempUserPass.trim()) return;
+    await onChangeUserPassword(userId, tempUserPass.trim());
+    setEditingPassUserId(null);
+    setTempUserPass("");
+  };
 
   return (
     <div className="space-y-6 text-xs">
@@ -28,13 +57,14 @@ export default function SettingsTab({
             <Settings className="w-5 h-5 text-[#00D8F6]" /> الإعدادات وإدارة النظام
           </h2>
           <p className="text-xs text-slate-400">
-            إعدادات المول والأدوار وإدارة المستخدمين والصلاحيات من مكان واحد
+            إعدادات المول للأدوار والمستخدمين، وتغيير كلمات المرور والأمان
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           {[
             { id: "all", label: "الكل" },
+            { id: "my_profile", label: "حسابي والأمان" },
             { id: "mall", label: "إعدادات المول والأدوار" },
             ...(perms.canManageUsers ? [{ id: "users", label: "المستخدمون والصلاحيات" }] : []),
           ].map((btn) => (
@@ -54,6 +84,55 @@ export default function SettingsTab({
         </div>
       </div>
 
+      {/* قسم حسابي والأمان (تغيير كلمة المرور الشخصية) */}
+      {(section === "all" || section === "my_profile") && (
+        <div className="bg-[#0B192C] border border-slate-800 rounded-2xl p-5 space-y-4">
+          <div className="border-b border-slate-800 pb-3 flex items-center justify-between">
+            <h3 className="text-base font-bold text-white flex items-center gap-2">
+              <KeyRound className="w-4 h-4 text-[#00D8F6]" /> تغيير كلمة المرور الشخصية ({currentUser.name})
+            </h3>
+            <span className="text-slate-400 text-[11px]">المسمى: {currentUser.roleTitle}</span>
+          </div>
+
+          <form onSubmit={handleMyPasswordSubmit} className="max-w-md space-y-3">
+            <div>
+              <label className="block text-slate-400 mb-1 font-semibold">كلمة المرور الحالية</label>
+              <input
+                required
+                type="password"
+                value={myOldPass}
+                onChange={(e) => setMyOldPass(e.target.value)}
+                className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
+              />
+            </div>
+            <div>
+              <label className="block text-slate-400 mb-1 font-semibold">كلمة المرور الجديدة</label>
+              <input
+                required
+                type="password"
+                value={myNewPass}
+                onChange={(e) => setMyNewPass(e.target.value)}
+                className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
+              />
+            </div>
+
+            {myPassStatus && (
+              <p className={`text-xs font-bold ${myPassStatus.includes("بنجاح") ? "text-emerald-400" : "text-rose-400"}`}>
+                {myPassStatus}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              className="bg-gradient-to-r from-[#00D8F6] to-blue-600 text-slate-950 font-bold px-4 py-2 rounded-xl inline-flex items-center gap-1.5"
+            >
+              <Save className="w-4 h-4" /> تحديث كلمة المرور
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* قسم إعدادات المول والأدوار */}
       {(section === "all" || section === "mall") && (
         <form
           onSubmit={onSaveSettings}
@@ -186,6 +265,7 @@ export default function SettingsTab({
         </form>
       )}
 
+      {/* قسم إدارة المستخدمين وتغيير كلمات مرورهم */}
       {(section === "all" || section === "users") && perms.canManageUsers && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <form
@@ -210,7 +290,7 @@ export default function SettingsTab({
                 />
               </div>
               <div>
-                <label className="block text-slate-400 mb-1 font-semibold">كلمة المرور</label>
+                <label className="block text-slate-400 mb-1 font-semibold">كلمة المرور הראשية</label>
                 <input
                   required
                   type="text"
@@ -274,7 +354,7 @@ export default function SettingsTab({
 
           <div className="bg-[#0B192C] border border-slate-800 rounded-2xl p-5 space-y-3">
             <div className="border-b border-slate-800 pb-3">
-              <h3 className="text-base font-bold text-white">المستخدمون الحاليون وتعديل صلاحياتهم</h3>
+              <h3 className="text-base font-bold text-white">المستخدمون الحاليون، الصلاحيات، والباسورد</h3>
             </div>
             <div className="space-y-3">
               {users.map((u) => (
@@ -282,20 +362,52 @@ export default function SettingsTab({
                   <div className="flex items-center justify-between gap-2">
                     <div>
                       <p className="font-bold text-white text-sm">{u.name}</p>
-                      <p className="text-[10px] text-slate-400">
-                        {u.roleTitle} • باسورد: <span className="font-mono text-[#00D8F6]">{u.password}</span>
-                      </p>
+                      <p className="text-[10px] text-slate-400">{u.roleTitle}</p>
                     </div>
-                    {u.id !== currentUser.id && perms.canDelete && (
-                      <button
-                        type="button"
-                        onClick={() => onRequestDeleteUser(u.id, u.name)}
-                        className="bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 px-2 py-1 rounded text-[10px] font-bold inline-flex items-center gap-1"
-                      >
-                        <Trash2 className="w-3 h-3" /> حذف
-                      </button>
-                    )}
+
+                    <div className="flex items-center gap-2">
+                      {editingPassUserId === u.id ? (
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="text"
+                            value={tempUserPass}
+                            onChange={(e) => setTempUserPass(e.target.value)}
+                            placeholder="كلمة جديدة"
+                            className="w-24 bg-[#0B192C] border border-[#00D8F6] rounded px-2 py-0.5 text-[10px] text-white"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleSaveUserPassword(u.id)}
+                            className="bg-emerald-500 text-slate-950 px-2 py-0.5 rounded text-[10px] font-bold"
+                          >
+                            <Check className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingPassUserId(u.id);
+                            setTempUserPass(u.password || "");
+                          }}
+                          className="bg-slate-800 hover:bg-slate-700 text-[#00D8F6] border border-slate-700 px-2 py-1 rounded text-[10px] font-bold inline-flex items-center gap-1"
+                        >
+                          <KeyRound className="w-3 h-3" /> تغيير كلمة المرور
+                        </button>
+                      )}
+
+                      {u.id !== currentUser.id && perms.canDelete && (
+                        <button
+                          type="button"
+                          onClick={() => onRequestDeleteUser(u.id, u.name)}
+                          className="bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 px-2 py-1 rounded text-[10px] font-bold inline-flex items-center gap-1"
+                        >
+                          <Trash2 className="w-3 h-3" /> حذف
+                        </button>
+                      )}
+                    </div>
                   </div>
+
                   <div className="flex flex-wrap gap-1.5 pt-1">
                     {ALL_PERMISSION_KEYS.map((p) => {
                       const active = Boolean(u.permissions[p.key]);
