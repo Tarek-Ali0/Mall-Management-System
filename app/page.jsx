@@ -26,6 +26,7 @@ import {
   KeyRound,
   X,
   Archive,
+  Wallet,
 } from "lucide-react";
 import { supabase } from "../lib/supabaseClient";
 import {
@@ -40,6 +41,8 @@ import {
   mapInvoiceFromDb,
   mapTicketToDb,
   mapTicketFromDb,
+  mapExpenseToDb,
+  mapExpenseFromDb,
 } from "../lib/mmsData";
 
 import BrandLogoBlock from "../components/mms/BrandLogoBlock";
@@ -50,6 +53,7 @@ import MaintenanceTab from "../components/mms/MaintenanceTab";
 import AnnouncementsTab from "../components/mms/AnnouncementsTab";
 import UsersTab from "../components/mms/UsersTab";
 import SettingsTab from "../components/mms/SettingsTab";
+import AccountsTab from "../components/mms/AccountsTab";
 
 export default function App() {
   const [users, setUsers] = useState(INITIAL_USERS);
@@ -71,6 +75,7 @@ export default function App() {
   const [invoices, setInvoices] = useState([]);
   const [tickets, setTickets] = useState([]);
   const [announcements, setAnnouncements] = useState([]);
+  const [expenses, setExpenses] = useState([]);
 
   const [showAddUnitModal, setShowAddUnitModal] = useState(false);
   const [editingUnitOriginalId, setEditingUnitOriginalId] = useState(null);
@@ -173,13 +178,14 @@ export default function App() {
   const loadFromSupabase = useCallback(async () => {
     if (!supabase) return;
 
-    const [settingsRes, unitsRes, invoicesRes, ticketsRes, announcementsRes, usersRes] = await Promise.all([
+    const [settingsRes, unitsRes, invoicesRes, ticketsRes, announcementsRes, usersRes, expensesRes] = await Promise.all([
       supabase.from("mall_settings").select("*").eq("id", 1).maybeSingle(),
       supabase.from("units").select("*"),
       supabase.from("invoices").select("*"),
       supabase.from("tickets").select("*"),
       supabase.from("announcements").select("*").order("id", { ascending: false }),
       supabase.from("portal_users").select("*"),
+      supabase.from("expenses").select("*").order("id", { ascending: false }),
     ]);
 
     if (unitsRes.error || invoicesRes.error || ticketsRes.error || announcementsRes.error) {
@@ -224,6 +230,7 @@ export default function App() {
     setInvoices(invoicesRes.data ? invoicesRes.data.map(mapInvoiceFromDb) : []);
     setTickets(ticketsRes.data ? ticketsRes.data.map(mapTicketFromDb) : []);
     setAnnouncements(announcementsRes.data || []);
+    setExpenses(expensesRes?.data ? expensesRes.data.map(mapExpenseFromDb) : []);
   }, []);
 
   useEffect(() => {
@@ -279,6 +286,21 @@ export default function App() {
       localStorage.removeItem("mms_logged_user");
       localStorage.removeItem("mms_active_tab");
     }
+  };
+
+  const handleAddExpense = async (expenseData) => {
+    const newRecord = {
+      id: `EXP-${Date.now().toString().slice(-6)}`,
+      ...expenseData,
+    };
+
+    setExpenses((prev) => [newRecord, ...prev]);
+
+    if (supabase) {
+      await supabase.from("expenses").upsert(mapExpenseToDb(newRecord));
+    }
+
+    setNoticeMessage(`تم تسجيل المصروف "${newRecord.title}" بقيمة ${newRecord.amount} ج.م.`);
   };
 
   const handleCreateUser = async (e) => {
@@ -836,6 +858,7 @@ export default function App() {
       ticket: () => setTickets((prev) => prev.filter((item) => item.id !== id)),
       announcement: () => setAnnouncements((prev) => prev.filter((item) => item.id !== id)),
       user: () => setUsers((prev) => prev.filter((item) => item.id !== id)),
+      expense: () => setExpenses((prev) => prev.filter((item) => item.id !== id)),
     };
     setters[kind]?.();
 
@@ -845,6 +868,7 @@ export default function App() {
       ticket: "tickets",
       announcement: "announcements",
       user: "portal_users",
+      expense: "expenses",
     };
     if (supabase && tableMap[kind]) {
       await supabase.from(tableMap[kind]).delete().eq("id", id);
@@ -1008,6 +1032,14 @@ export default function App() {
                 onClick={() => handleSelectTab("billing")}
                 badge={invoices.filter((i) => i.status !== "مدفوع").length}
                 badgeColor="bg-amber-500/20 text-amber-400 border-amber-500/30"
+              />
+            )}
+            {perms.canViewBilling && (
+              <NavItem
+                icon={<Wallet className="w-5 h-5" />}
+                label="الحسابات والخزينة"
+                active={activeTab === "accounts"}
+                onClick={() => handleSelectTab("accounts")}
               />
             )}
             <NavItem
@@ -1197,6 +1229,20 @@ export default function App() {
                 setShowInvoiceModal(true);
               }}
               onRequestDelete={(id) => setDeleteTarget({ kind: "invoice", id, label: `السجل ${id}` })}
+            />
+          )}
+
+          {activeTab === "accounts" && perms.canViewBilling && (
+            <AccountsTab
+              invoices={invoices}
+              tickets={tickets}
+              units={units}
+              expenses={expenses}
+              perms={perms}
+              onAddExpense={handleAddExpense}
+              onRequestDeleteExpense={(id, title) =>
+                setDeleteTarget({ kind: "expense", id, label: `سند الصرف "${title}"` })
+              }
             />
           )}
 
