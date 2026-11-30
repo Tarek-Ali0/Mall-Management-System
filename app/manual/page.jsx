@@ -2,26 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 
-interface StepItem {
-  title: string;
-  detail: string;
-}
-
-interface ModuleSection {
-  id: string;
-  code: string;
-  category: 'entry' | 'operations' | 'finance' | 'admin';
-  categoryLabel: string;
-  title: string;
-  subtitle: string;
-  routeOrAccess: string;
-  overview: string;
-  steps: StepItem[];
-  rulesAndNotes: string[];
-  rolesSummary: { role: string; access: string }[];
-}
-
-const MODULES: ModuleSection[] = [
+const MODULES = [
   {
     id: 'mall-gate',
     code: '01',
@@ -345,12 +326,12 @@ const MODULES: ModuleSection[] = [
 
 export default function UserManualPage() {
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState<'all' | 'entry' | 'operations' | 'finance' | 'admin'>('all');
-  const [activeModuleId, setActiveModuleId] = useState<string>(MODULES[0].id);
+  const [selectedCategory, setSelectedCategory] = useState('all');
+  const [activeModuleId, setActiveModuleId] = useState(MODULES[0].id);
   const [expandAll, setExpandAll] = useState(true);
-  const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({});
+  const [collapsedIds, setCollapsedIds] = useState({});
 
-  const categories: { id: 'all' | 'entry' | 'operations' | 'finance' | 'admin'; label: string }[] = [
+  const categories = [
     { id: 'all', label: 'كل الأقسام (8)' },
     { id: 'entry', label: 'الدخول والعزل' },
     { id: 'operations', label: 'التشغيل والمتابعة' },
@@ -380,20 +361,20 @@ export default function UserManualPage() {
     });
   }, [searchQuery, selectedCategory]);
 
-  const toggleModuleCollapse = (id: string) => {
+  const toggleModuleCollapse = (id) => {
     setCollapsedIds((prev) => {
       const currentlyCollapsed = expandAll ? Boolean(prev[id]) : !prev[id];
       return { ...prev, [id]: !currentlyCollapsed ? false : true };
     });
   };
 
-  const isModuleOpen = (id: string) => {
+  const isModuleOpen = (id) => {
     if (searchQuery.trim()) return true;
     if (expandAll) return !collapsedIds[id];
     return Boolean(collapsedIds[id]);
   };
 
-  const handleSetAllExpanded = (open: boolean) => {
+  const handleSetAllExpanded = (open) => {
     setExpandAll(open);
     setCollapsedIds({});
   };
