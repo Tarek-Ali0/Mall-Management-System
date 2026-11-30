@@ -14,15 +14,27 @@ import {
   RefreshCw,
   LayoutDashboard,
   Building2,
+  History,
+  Printer,
+  ThumbsUp,
+  X,
 } from "lucide-react";
 import { supabase } from "../../lib/supabaseClient";
-import { mapUnitFromDb, mapInvoiceFromDb, mapTicketFromDb, mapInvoiceToDb } from "../../lib/mmsData";
+import {
+  DEFAULT_PORTAL_CONFIG,
+  mapUnitFromDb,
+  mapInvoiceFromDb,
+  mapTicketFromDb,
+  mapInvoiceToDb,
+} from "../../lib/mmsData";
 import BrandLogoBlock from "../../components/mms/BrandLogoBlock";
 
 const PORTAL_SESSION_KEY = "mms_portal_unit_id";
 const PORTAL_TAB_KEY = "mms_portal_active_tab";
 
 export default function PortalPage() {
+  const [mallName, setMallName] = useState(DEFAULT_PORTAL_CONFIG.mallName);
+
   const [unitIdInput, setUnitIdInput] = useState("");
   const [passwordInput, setPasswordInput] = useState("");
   const [loginError, setLoginError] = useState("");
@@ -37,8 +49,14 @@ export default function PortalPage() {
   const [unitTickets, setUnitTickets] = useState([]);
   const [announcements, setAnnouncements] = useState([]);
 
+  const [selectedInvoice, setSelectedInvoice] = useState(null);
+
   const [showAddTicketModal, setShowAddTicketModal] = useState(false);
-  const [newTicket, setNewTicket] = useState({ title: "", category: "تكييف" });
+  const [newTicket, setNewTicket] = useState({
+    title: "",
+    category: "تكييف",
+    priority: "متوسط",
+  });
 
   const [showPassModal, setShowPassModal] = useState(false);
   const [oldPass, setOldPass] = useState("");
@@ -50,15 +68,18 @@ export default function PortalPage() {
     const cleanId = String(unitId || "").trim();
     if (!cleanId) return null;
 
-    const { data: unitData, error } = await supabase
-      .from("units")
-      .select("*")
-      .eq("id", cleanId)
-      .maybeSingle();
+    const [settingsRes, unitRes] = await Promise.all([
+      supabase.from("mall_settings").select("*").eq("id", 1).maybeSingle(),
+      supabase.from("units").select("*").eq("id", cleanId).maybeSingle(),
+    ]);
 
-    if (error || !unitData) return null;
+    if (!settingsRes.error && settingsRes.data?.mall_name) {
+      setMallName(settingsRes.data.mall_name);
+    }
 
-    const unit = mapUnitFromDb(unitData);
+    if (unitRes.error || !unitRes.data) return null;
+
+    const unit = mapUnitFromDb(unitRes.data);
 
     const [invRes, tckRes, annRes] = await Promise.all([
       supabase.from("invoices").select("*").eq("unit_id", unit.id),
@@ -86,7 +107,7 @@ export default function PortalPage() {
       const savedTab = localStorage.getItem(PORTAL_TAB_KEY);
       if (
         savedTab &&
-        ["overview", "tickets", "invoices", "announcements"].includes(savedTab) &&
+        ["overview", "summary", "tickets", "invoices", "announcements"].includes(savedTab) &&
         isMounted
       ) {
         setActiveTab(savedTab);
@@ -186,15 +207,16 @@ export default function PortalPage() {
     e.preventDefault();
     if (!newTicket.title.trim() || !activeUnit) return;
 
+    // التبعية التعاقدية تُحدَّد من الإدارة ومسؤول الصيانة فقط وليس من العميل
     const tck = {
       id: `TCK-PORTAL-${Math.floor(100 + Math.random() * 899)}`,
       unit_id: activeUnit.id,
       title: newTicket.title.trim(),
-      priority: "متوسط",
+      priority: newTicket.priority || "متوسط",
       status: "new",
       category: newTicket.category,
       date_label: "الآن",
-      assigned_to: "بانتظار توجيه مسؤول الصيانة",
+      assigned_to: "بانتظار مراجعة وتوجيه مسؤول الصيانة",
       billing_type: "غير محدد",
       service_fee: 0,
       payment_status: "غير محدد",
@@ -206,7 +228,7 @@ export default function PortalPage() {
     await supabase.from("tickets").insert(tck);
     setUnitTickets((prev) => [mapTicketFromDb(tck), ...prev]);
     setShowAddTicketModal(false);
-    setNewTicket({ title: "", category: "تكييف" });
+    setNewTicket({ title: "", category: "تكييف", priority: "متوسط" });
   };
 
   const handleApproveExternalMaintenance = async (ticket) => {
@@ -217,7 +239,6 @@ export default function PortalPage() {
     const today = new Date().toISOString().split("T")[0];
     const generatedInvoiceId = `INV-MNT-${ticket.id}-${Math.floor(10 + Math.random() * 89)}`;
 
-    // 1. تحديث حالة البلاغ في قاعدة البيانات
     const patchTicketDb = {
       approval_status: "موافق عليه",
       payment_status: "مطالبة قائمة بانتظار التحصيل",
@@ -232,7 +253,6 @@ export default function PortalPage() {
 
     await supabase.from("tickets").update(patchTicketDb).eq("id", ticket.id);
 
-    // 2. إنشاء المطالبة تلقائياً وتخزينها في قاعدة البيانات لو توجد تكلفة
     let newInvoiceObj = null;
     if (feeNum > 0) {
       newInvoiceObj = {
@@ -250,7 +270,6 @@ export default function PortalPage() {
       await supabase.from("invoices").upsert(mapInvoiceToDb(newInvoiceObj));
     }
 
-    // 3. تحديث الـ State المحلية بالبوابة
     setUnitTickets((prev) =>
       prev.map((item) =>
         item.id === ticket.id
@@ -382,6 +401,93 @@ export default function PortalPage() {
     );
   }
 
+  const renderUnitSummaryCard = () => (
+    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 text-xs">
+      <div className="bg-[#0B192C] border border-slate-800 rounded-2xl p-5 space-y-3">
+        <h3 className="font-bold text-white text-sm border-b border-slate-800 pb-2.5 flex items-center gap-2">
+          <Building2 className="w-4 h-4 text-[#00D8F6]" /> بيانات العقد والتشغيل الحالية
+        </h3>
+        <div className="space-y-2 text-slate-300">
+          <p>
+            الطرف الرئيسي: <strong className="text-white">{activeUnit.tenant}</strong> ({activeUnit.ownershipType})
+          </p>
+          <p>
+            المساحة والدور: <strong className="text-white">{activeUnit.area || "-"} — {activeUnit.floor}</strong>
+          </p>
+          <p>
+            وديعة الصيانة المسجلة للوحدة:{" "}
+            <strong className="text-[#00D8F6]">
+              {Number(activeUnit.maintenanceDeposit || 0).toLocaleString()} ج.م
+            </strong>
+          </p>
+          {activeUnit.ownershipType === "مستأجر" ? (
+            <>
+              <p>
+                الإيجار الشهري:{" "}
+                <strong className="text-emerald-400">
+                  {Number(activeUnit.rent || 0).toLocaleString()} ج.م
+                </strong>
+              </p>
+              <p>
+                تاريخ نهاية العقد: <strong className="text-white">{activeUnit.expireDate || "-"}</strong>
+              </p>
+            </>
+          ) : activeUnit.isSubleased ? (
+            <>
+              <p>
+                المستأجر الحالي للوحدة:{" "}
+                <strong className="text-emerald-400">{activeUnit.subtenantName || "-"}</strong>
+              </p>
+              <p>
+                قيمة الإيجار / التأجير:{" "}
+                <strong className="text-emerald-400">
+                  {Number(activeUnit.subleaseRent || 0).toLocaleString()} ج.م
+                </strong>
+              </p>
+              <p>
+                نهاية التأجير: <strong className="text-white">{activeUnit.subleaseExpireDate || "-"}</strong>
+              </p>
+            </>
+          ) : (
+            <p className="text-slate-400">الوحدة مدارَة مباشرة بواسطة المالك بدون عقد إيجار حالي.</p>
+          )}
+        </div>
+      </div>
+
+      <div className="bg-[#0B192C] border border-slate-800 rounded-2xl p-5 space-y-3">
+        <h3 className="font-bold text-white text-sm border-b border-slate-800 pb-2.5 flex items-center gap-2">
+          <History className="w-4 h-4 text-[#00D8F6]" /> السجل التاريخي للعقود والمشغلين السابقين
+        </h3>
+        {Array.isArray(activeUnit.contractHistory) && activeUnit.contractHistory.length > 0 ? (
+          <div className="space-y-2.5">
+            {activeUnit.contractHistory.map((h) => (
+              <div
+                key={h.id}
+                className="bg-[#070F1B] border border-slate-800 rounded-xl p-3 flex items-center justify-between gap-2"
+              >
+                <div>
+                  <p className="font-bold text-slate-100">
+                    {h.partyName} ({h.ownershipType})
+                  </p>
+                  <p className="text-[10px] text-slate-400 mt-0.5">
+                    {h.reason} • أُرشف في: {h.archivedAt}
+                  </p>
+                </div>
+                <span className="text-emerald-400 font-bold shrink-0">
+                  {Number(h.amount || 0).toLocaleString()} ج.م
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="text-slate-400 text-xs">
+            لا توجد عقود أو مشغلون سابقون مؤرشفون على هذه الوحدة حتى الآن.
+          </p>
+        )}
+      </div>
+    </div>
+  );
+
   const renderInvoicesCard = () => (
     <div className="bg-[#0B192C] border border-slate-800 rounded-2xl p-5 sm:p-6 space-y-4">
       <div className="flex items-center justify-between border-b border-slate-800 pb-3">
@@ -413,30 +519,42 @@ export default function PortalPage() {
             return (
               <div
                 key={inv.id}
-                className="bg-[#070F1B] p-4 rounded-xl border border-slate-800 flex flex-wrap justify-between gap-3 text-xs"
+                className="bg-[#070F1B] p-4 rounded-xl border border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs"
               >
                 <div>
                   <p className="font-bold text-slate-200 text-sm">{inv.type}</p>
-                  <p className="text-[11px] text-slate-400 mt-0.5">الاستحقاق: {inv.dueDate}</p>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    رقم المرجع: <span className="font-mono">{inv.id}</span> • الاستحقاق: {inv.dueDate}
+                  </p>
                   {paid > 0 && remaining > 0 && (
                     <p className="text-[11px] text-emerald-400 mt-1">
                       مسدد: {paid.toLocaleString()} ج.م • متبقي: {remaining.toLocaleString()} ج.م
                     </p>
                   )}
                 </div>
-                <div className="text-left">
-                  <p className="font-bold text-white text-sm">{total.toLocaleString()} ج.م</p>
-                  <span
-                    className={`text-[11px] font-semibold ${
-                      label === "مدفوع"
-                        ? "text-emerald-400"
-                        : label === "سداد جزئي"
-                          ? "text-sky-300"
-                          : "text-amber-400"
-                    }`}
+                <div className="flex items-center gap-3">
+                  <div className="text-left">
+                    <p className="font-bold text-white text-sm">{total.toLocaleString()} ج.م</p>
+                    <span
+                      className={`text-[11px] font-semibold ${
+                        label === "مدفوع"
+                          ? "text-emerald-400"
+                          : label === "سداد جزئي"
+                            ? "text-sky-300"
+                            : "text-amber-400"
+                      }`}
+                    >
+                      {label}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedInvoice(inv)}
+                    className="bg-slate-800 hover:bg-[#00D8F6] hover:text-slate-950 text-slate-200 border border-slate-700 px-3 py-1.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 transition"
                   >
-                    {label}
-                  </span>
+                    <Printer className="w-3.5 h-3.5" />
+                    {label === "مدفوع" ? "عرض الفاتورة" : "عرض المطالبة"}
+                  </button>
                 </div>
               </div>
             );
@@ -449,9 +567,14 @@ export default function PortalPage() {
   const renderTicketsCard = () => (
     <div className="bg-[#0B192C] border border-slate-800 rounded-2xl p-5 sm:p-6 space-y-4">
       <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-        <h3 className="font-bold text-white text-base flex items-center gap-2">
-          <Wrench className="w-4 h-4 text-amber-400" /> بلاغات الصيانة
-        </h3>
+        <div>
+          <h3 className="font-bold text-white text-base flex items-center gap-2">
+            <Wrench className="w-4 h-4 text-amber-400" /> بلاغات الصيانة
+          </h3>
+          <p className="text-[11px] text-slate-400 mt-0.5">
+            تحديد التبعية التعاقدية (داخل/خارج العقد) يتم بواسطة الإدارة ومسؤول الصيانة بعد فحص البلاغ
+          </p>
+        </div>
         <button
           type="button"
           onClick={() => setShowAddTicketModal(true)}
@@ -478,23 +601,47 @@ export default function PortalPage() {
                 className="bg-[#070F1B] p-4 rounded-xl border border-slate-800 text-xs space-y-3"
               >
                 <div className="flex items-start justify-between gap-2">
-                  <p className="font-bold text-slate-200 text-sm">{tck.title}</p>
-                  {tck.billingType && tck.billingType !== "غير محدد" && (
-                    <span
-                      className={`px-2.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${
-                        isExternal
-                          ? "bg-amber-500/15 text-amber-300 border border-amber-500/30"
-                          : "bg-sky-500/15 text-sky-300 border border-sky-500/30"
-                      }`}
-                    >
-                      {tck.billingType}
-                    </span>
-                  )}
+                  <p className="font-bold text-slate-200 text-sm">
+                    {tck.id} • {tck.title}
+                  </p>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {tck.priority && (
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                          tck.priority === "عاجل"
+                            ? "bg-rose-500/15 text-rose-300 border-rose-500/30"
+                            : tck.priority === "متوسط"
+                              ? "bg-amber-500/15 text-amber-300 border-amber-500/30"
+                              : "bg-slate-800 text-slate-300 border-slate-700"
+                        }`}
+                      >
+                        أولوية: {tck.priority}
+                      </span>
+                    )}
+                    {tck.billingType && tck.billingType !== "غير محدد" && (
+                      <span
+                        className={`px-2.5 py-0.5 rounded text-[10px] font-bold ${
+                          isExternal
+                            ? "bg-amber-500/15 text-amber-300 border border-amber-500/30"
+                            : "bg-sky-500/15 text-sky-300 border border-sky-500/30"
+                        }`}
+                      >
+                        {tck.billingType}
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 <p className="text-[11px] text-slate-400">
                   التصنيف: {tck.category} • الحالة: {tck.status}
+                  {tck.assignedTo ? ` • ${tck.assignedTo}` : ""}
                 </p>
+
+                {tck.invoiceId && (
+                  <p className="text-[10px] text-cyan-300 font-mono">
+                    مرجع المطالبة الصادرة: {tck.invoiceId}
+                  </p>
+                )}
 
                 {isExternal && feeAmount > 0 && (
                   <div className="bg-[#0B192C] border border-amber-500/30 rounded-xl p-3.5 space-y-2.5">
@@ -515,7 +662,7 @@ export default function PortalPage() {
                         onClick={() => handleApproveExternalMaintenance(tck)}
                         className="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold py-2.5 px-3.5 rounded-lg text-xs flex items-center justify-center gap-1.5 transition disabled:opacity-60"
                       >
-                        <CheckCircle2 className="w-4 h-4" />
+                        <ThumbsUp className="w-4 h-4" />
                         {approvingTicketId === tck.id
                           ? "جاري تسجيل الموافقة وإصدار المطالبة..."
                           : `الموافقة على قيمة الصيانة وإصدار المطالبة (${feeAmount.toLocaleString()} ج.م)`}
@@ -530,7 +677,7 @@ export default function PortalPage() {
 
                 {isInside && (
                   <p className="text-[11px] text-sky-300 bg-[#0B192C] p-3 rounded-lg border border-sky-500/20">
-                    صيانة داخل العقد — تتحملها شركة التشغيل (لا تتطلب موافقة مالية من العميل).
+                    صيانة داخل العقد — تتحملها شركة التشغيل / وديعة الصيانة (لا تتطلب موافقة مالية منك).
                   </p>
                 )}
               </div>
@@ -558,7 +705,10 @@ export default function PortalPage() {
               key={anc.id}
               className="bg-[#070F1B] p-4 rounded-xl border border-slate-800 text-xs space-y-1.5"
             >
-              <p className="font-bold text-[#00D8F6] text-sm">{anc.title}</p>
+              <div className="flex items-center justify-between gap-2">
+                <p className="font-bold text-[#00D8F6] text-sm">{anc.title}</p>
+                {anc.date && <span className="text-[11px] text-slate-400 shrink-0">{anc.date}</span>}
+              </div>
               <p className="text-slate-300 text-xs leading-relaxed">{anc.content}</p>
             </div>
           ))
@@ -566,6 +716,8 @@ export default function PortalPage() {
       </div>
     </div>
   );
+
+  const isSelectedInvoicePaid = selectedInvoice?.status === "مدفوع";
 
   return (
     <div
@@ -591,6 +743,12 @@ export default function PortalPage() {
               label="نظرة عامة"
               active={activeTab === "overview"}
               onClick={() => handleSelectTab("overview")}
+            />
+            <PortalNavItem
+              icon={<Building2 className="w-4 h-4" />}
+              label="ملخص العقد والسجل"
+              active={activeTab === "summary"}
+              onClick={() => handleSelectTab("summary")}
             />
             <PortalNavItem
               icon={<Wrench className="w-4 h-4" />}
@@ -641,12 +799,13 @@ export default function PortalPage() {
       <main className="flex-1 flex flex-col min-w-0">
         <header className="bg-[#0B192C]/90 backdrop-blur border-b border-slate-800 px-4 sm:px-6 lg:px-8 py-4 flex flex-wrap items-center justify-between gap-4 sticky top-0 z-10">
           <div>
-            <span className="text-xs text-[#00D8F6] font-bold">بوابة الخدمات</span>
+            <span className="text-xs text-[#00D8F6] font-bold">بوابة الخدمات — {mallName}</span>
             <h1 className="text-lg sm:text-xl font-black text-white">
               مرحباً بك، {activeUnit.tenant} (الوحدة {activeUnit.id})
             </h1>
             <p className="text-xs text-slate-400">
-              الدور: {activeUnit.floor} • المساحة: {activeUnit.area || "غير محددة"}
+              الدور: {activeUnit.floor} • المساحة: {activeUnit.area || "غير محددة"} • النوع:{" "}
+              {activeUnit.ownershipType}
             </p>
           </div>
 
@@ -677,10 +836,12 @@ export default function PortalPage() {
             <div className="space-y-6">
               {renderTicketsCard()}
               {renderInvoicesCard()}
+              {renderUnitSummaryCard()}
               {renderAnnouncementsCard()}
             </div>
           )}
 
+          {activeTab === "summary" && renderUnitSummaryCard()}
           {activeTab === "tickets" && renderTicketsCard()}
           {activeTab === "invoices" && renderInvoicesCard()}
           {activeTab === "announcements" && renderAnnouncementsCard()}
@@ -691,6 +852,9 @@ export default function PortalPage() {
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-[#0B192C] border border-slate-800 w-full max-w-md rounded-2xl p-5 space-y-4 text-xs">
             <h3 className="font-bold text-white text-sm">تقديم بلاغ صيانة جديد</h3>
+            <p className="text-[11px] text-slate-400">
+              يمكنك تحديد درجة الاستعجال، وتقوم الإدارة بمراجعة الأولوية وتحديد التبعية التعاقدية والمبلغ.
+            </p>
             <form onSubmit={handleCreateTicket} className="space-y-3">
               <div>
                 <label className="block text-slate-400 mb-1">وصف المشكلة / العطل</label>
@@ -703,18 +867,33 @@ export default function PortalPage() {
                   className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
                 />
               </div>
-              <div>
-                <label className="block text-slate-400 mb-1">القسم</label>
-                <select
-                  value={newTicket.category}
-                  onChange={(e) => setNewTicket({ ...newTicket, category: e.target.value })}
-                  className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
-                >
-                  <option value="تكييف">تكييف</option>
-                  <option value="سباكة">سباكة</option>
-                  <option value="كهرباء">كهرباء</option>
-                  <option value="عام">عام</option>
-                </select>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-400 mb-1">القسم</label>
+                  <select
+                    value={newTicket.category}
+                    onChange={(e) => setNewTicket({ ...newTicket, category: e.target.value })}
+                    className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
+                  >
+                    <option value="تكييف">تكييف</option>
+                    <option value="سباكة">سباكة</option>
+                    <option value="كهرباء">كهرباء</option>
+                    <option value="سلامة">سلامة</option>
+                    <option value="عام">عام</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-slate-400 mb-1">الأولوية</label>
+                  <select
+                    value={newTicket.priority}
+                    onChange={(e) => setNewTicket({ ...newTicket, priority: e.target.value })}
+                    className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
+                  >
+                    <option value="منخفض">منخفض</option>
+                    <option value="متوسط">متوسط</option>
+                    <option value="عاجل">عاجل</option>
+                  </select>
+                </div>
               </div>
               <div className="pt-2 flex justify-end gap-2">
                 <button
@@ -809,6 +988,65 @@ export default function PortalPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {selectedInvoice && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+          <div className="bg-white text-slate-900 w-full max-w-md rounded-2xl p-6 space-y-4 text-xs">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <div>
+                <h3 className="text-base font-black text-[#0B192C]">
+                  {isSelectedInvoicePaid ? "إيصال فاتورة مسددة" : "بيان مطالبة مالية"}
+                </h3>
+                <p className="text-slate-500">{mallName}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedInvoice(null)}
+                className="text-slate-500 hover:text-slate-900 p-1"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-1.5">
+              <p>
+                رقم المرجع: <strong>{selectedInvoice.id}</strong>
+              </p>
+              <p>
+                الوحدة: <strong>{selectedInvoice.unitId} — {selectedInvoice.tenant}</strong>
+              </p>
+              <p>
+                البيان: <strong>{selectedInvoice.type}</strong>
+              </p>
+              <p>
+                المبلغ:{" "}
+                <strong className={isSelectedInvoicePaid ? "text-emerald-700" : "text-amber-700"}>
+                  {Number(selectedInvoice.amount || 0).toLocaleString()} ج.م
+                </strong>
+              </p>
+              <p>
+                تاريخ الاستحقاق: <strong>{selectedInvoice.dueDate}</strong>
+              </p>
+              <p>
+                الحالة: <strong>{isSelectedInvoicePaid ? "مدفوع" : selectedInvoice.status}</strong>
+              </p>
+              {!isSelectedInvoicePaid && (
+                <p className="text-[11px] text-slate-600 pt-1">
+                  ملاحظة: هذه مطالبة قائمة؛ تصبح فاتورة وإيصالاً بعد سدادها وتحصيلها من الإدارة.
+                </p>
+              )}
+            </div>
+            <div className="pt-2 flex justify-end">
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="bg-[#0B192C] text-white px-4 py-2 rounded-lg font-bold inline-flex items-center gap-1.5"
+              >
+                <Printer className="w-3.5 h-3.5 text-[#00D8F6]" /> طباعة
+              </button>
+            </div>
           </div>
         </div>
       )}
