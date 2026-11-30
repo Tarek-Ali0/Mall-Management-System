@@ -26,13 +26,14 @@ import {
   Archive,
   Wallet,
   RefreshCw,
+  RotateCcw,
+  CheckCircle2,
 } from "lucide-react";
 import { supabase } from "../lib/supabaseClient";
 import {
   DEFAULT_MALL_CONFIG,
   ALL_PERMISSION_KEYS,
   INITIAL_USERS,
-  mapUserToDb,
   mapUserFromDb,
   mapUnitToDb,
   mapUnitFromDb,
@@ -73,8 +74,14 @@ function getInvoiceBreakdown(inv) {
 }
 
 export default function App() {
-  const [users, setUsers] = useState(INITIAL_USERS);
-  const [selectedUserId, setSelectedUserId] = useState(INITIAL_USERS[0].id);
+  const [mallInput, setMallInput] = useState("");
+  const [activeMall, setActiveMall] = useState(null);
+  const [mallError, setMallError] = useState("");
+  const [checkingMall, setCheckingMall] = useState(false);
+  const [roleChoice, setRoleChoice] = useState(null);
+
+  const [users, setUsers] = useState([]);
+  const [selectedUserId, setSelectedUserId] = useState("");
   const [loginPasswordInput, setLoginPasswordInput] = useState("");
   const [loginError, setLoginError] = useState("");
   const [loggedInUserId, setLoggedInUserId] = useState("");
@@ -168,96 +175,167 @@ export default function App() {
     target: "جميع المستأجرين",
   });
 
+  const mallCode = activeMall?.mall_code || "";
+  const withMall = useCallback((row) => ({ ...row, mall_code: mallCode }), [mallCode]);
+  const byMall = useCallback((query) => query.eq("mall_code", mallCode), [mallCode]);
+
+  const applyMall = useCallback((mallObj) => {
+    setActiveMall(mallObj);
+    setMallError("");
+    if (typeof window !== "undefined") {
+      sessionStorage.setItem("mms_active_mall", JSON.stringify(mallObj));
+    }
+  }, []);
+
+  const verifyMall = useCallback(
+    async (rawCode) => {
+      const code = (rawCode ?? mallInput).trim().toUpperCase();
+      if (!code) {
+        setMallError("يرجى إدخال كود المول.");
+        return;
+      }
+      setCheckingMall(true);
+      setMallError("");
+
+      if (!supabase) {
+        setMallError("تعذر الاتصال بقاعدة البيانات.");
+        setCheckingMall(false);
+        return;
+      }
+
+      const { data, error } = await supabase
+        .from("malls")
+        .select("*")
+        .eq("mall_code", code)
+        .maybeSingle();
+
+      if (error || !data) {
+        setMallError("كود المول غير صحيح أو غير مسجل.");
+      } else if (data.is_active === false) {
+        setMallError("هذا المول غير مفعل حالياً.");
+      } else {
+        applyMall({ mall_code: data.mall_code, mall_name: data.mall_name });
+      }
+      setCheckingMall(false);
+    },
+    [mallInput, applyMall]
+  );
+
   useEffect(() => {
     if (typeof window !== "undefined") {
       const savedUser = localStorage.getItem("mms_logged_user") || "";
       const savedTab = localStorage.getItem("mms_active_tab") || "overview";
+      const urlMall = new URLSearchParams(window.location.search).get("mall");
+      let savedMall = null;
+      try {
+        savedMall = JSON.parse(sessionStorage.getItem("mms_active_mall") || "null");
+      } catch {}
+
+      if (urlMall) {
+        const clean = urlMall.trim().toUpperCase();
+        if (savedMall?.mall_code === clean) {
+          setActiveMall(savedMall);
+        } else {
+          verifyMall(clean);
+        }
+      } else if (savedMall?.mall_code) {
+        setActiveMall(savedMall);
+      }
+
       setLoggedInUserId(savedUser);
-      setActiveTab(savedTab === "billing" ? "accounts" : savedTab === "users" ? "settings" : savedTab);
+      if (savedUser) {
+        setRoleChoice("admin");
+      }
+      setActiveTab(
+        savedTab === "billing" ? "accounts" : savedTab === "users" ? "settings" : savedTab
+      );
     }
     setAuthReady(true);
-  }, []);
+  }, [verifyMall]);
 
   const currentUser = useMemo(
     () => users.find((u) => u.id === loggedInUserId) || null,
     [users, loggedInUserId]
   );
 
-  const loadFromSupabase = useCallback(async (syncOnlyOperational = false) => {
-    if (!supabase) return;
+  const loadFromSupabase = useCallback(
+    async (syncOnlyOperational = false) => {
+      if (!supabase || !activeMall) return;
 
-    if (syncOnlyOperational) {
-      const [unitsRes, invoicesRes, ticketsRes, expensesRes, announcementsRes] = await Promise.all([
-        supabase.from("units").select("*"),
-        supabase.from("invoices").select("*"),
-        supabase.from("tickets").select("*"),
-        supabase.from("expenses").select("*").order("id", { ascending: false }),
-        supabase.from("announcements").select("*").order("id", { ascending: false }),
-      ]);
+      if (syncOnlyOperational) {
+        const [uRes, iRes, tRes, eRes, aRes] = await Promise.all([
+          byMall(supabase.from("units").select("*")),
+          byMall(supabase.from("invoices").select("*")),
+          byMall(supabase.from("tickets").select("*")),
+          byMall(supabase.from("expenses").select("*")).order("id", { ascending: false }),
+          byMall(supabase.from("announcements").select("*")).order("id", { ascending: false }),
+        ]);
 
-      if (!unitsRes.error && unitsRes.data) setUnits(unitsRes.data.map(mapUnitFromDb));
-      if (!invoicesRes.error && invoicesRes.data) setInvoices(invoicesRes.data.map(mapInvoiceFromDb));
-      if (!ticketsRes.error && ticketsRes.data) setTickets(ticketsRes.data.map(mapTicketFromDb));
-      if (!expensesRes.error && expensesRes.data) setExpenses(expensesRes.data.map(mapExpenseFromDb));
-      if (!announcementsRes.error && announcementsRes.data) setAnnouncements(announcementsRes.data);
-      return;
-    }
-
-    const [settingsRes, unitsRes, invoicesRes, ticketsRes, announcementsRes, usersRes, expensesRes] =
-      await Promise.all([
-        supabase.from("mall_settings").select("*").eq("id", 1).maybeSingle(),
-        supabase.from("units").select("*"),
-        supabase.from("invoices").select("*"),
-        supabase.from("tickets").select("*"),
-        supabase.from("announcements").select("*").order("id", { ascending: false }),
-        supabase.from("portal_users").select("*"),
-        supabase.from("expenses").select("*").order("id", { ascending: false }),
-      ]);
-
-    if (unitsRes.error || invoicesRes.error || ticketsRes.error || announcementsRes.error) {
-      setNoticeMessage("تعذر قراءة بعض جداول Supabase؛ تأكد من إنشاء الجداول والصلاحيات.");
-      return;
-    }
-
-    setDbConnected(true);
-
-    if (!settingsRes.error && Array.isArray(settingsRes.data?.floors)) {
-      const normalizedFloors = settingsRes.data.floors.map((f, idx) => ({
-        ...f,
-        code: (f.code || `F${idx + 1}`).trim(),
-      }));
-      const loadedConfig = {
-        mallName: settingsRes.data.mall_name || DEFAULT_MALL_CONFIG.mallName,
-        floors: normalizedFloors,
-      };
-      setMallConfig(loadedConfig);
-      setDraftConfig(loadedConfig);
-      if (normalizedFloors[0]) {
-        setNewUnit((prev) => ({
-          ...prev,
-          floor: prev.floor || normalizedFloors[0].name,
-          id: prev.id || (normalizedFloors[0].code ? `${normalizedFloors[0].code}-` : ""),
-        }));
+        if (!uRes.error && uRes.data) setUnits(uRes.data.map(mapUnitFromDb));
+        if (!iRes.error && iRes.data) setInvoices(iRes.data.map(mapInvoiceFromDb));
+        if (!tRes.error && tRes.data) setTickets(tRes.data.map(mapTicketFromDb));
+        if (!eRes.error && eRes.data) setExpenses(eRes.data.map(mapExpenseFromDb));
+        if (!aRes.error && aRes.data) setAnnouncements(aRes.data);
+        return;
       }
-    }
 
-    if (!usersRes.error) {
-      if (usersRes.data.length === 0) {
-        await supabase.from("portal_users").insert(INITIAL_USERS.map(mapUserToDb));
-        setUsers(INITIAL_USERS);
+      const [sRes, uRes, iRes, tRes, aRes, usrRes, eRes] = await Promise.all([
+        byMall(supabase.from("mall_settings").select("*")).maybeSingle(),
+        byMall(supabase.from("units").select("*")),
+        byMall(supabase.from("invoices").select("*")),
+        byMall(supabase.from("tickets").select("*")),
+        byMall(supabase.from("announcements").select("*")).order("id", { ascending: false }),
+        byMall(supabase.from("portal_users").select("*")),
+        byMall(supabase.from("expenses").select("*")).order("id", { ascending: false }),
+      ]);
+
+      if (uRes.error || iRes.error || tRes.error || aRes.error) {
+        setNoticeMessage("تعذر قراءة بعض جداول Supabase؛ تأكد من إنشاء الجداول والصلاحيات.");
+        return;
+      }
+
+      setDbConnected(true);
+
+      if (!sRes.error && Array.isArray(sRes.data?.floors)) {
+        const normalizedFloors = sRes.data.floors.map((f, idx) => ({
+          ...f,
+          code: (f.code || `F${idx + 1}`).trim(),
+        }));
+        const loadedConfig = {
+          mallName: sRes.data.mall_name || activeMall.mall_name,
+          floors: normalizedFloors,
+        };
+        setMallConfig(loadedConfig);
+        setDraftConfig(loadedConfig);
+        if (normalizedFloors[0]) {
+          setNewUnit((prev) => ({
+            ...prev,
+            floor: prev.floor || normalizedFloors[0].name,
+            id: prev.id || (normalizedFloors[0].code ? `${normalizedFloors[0].code}-` : ""),
+          }));
+        }
       } else {
-        const mapped = usersRes.data.map(mapUserFromDb);
+        setMallConfig((prev) => ({ ...prev, mallName: activeMall.mall_name }));
+        setDraftConfig((prev) => ({ ...prev, mallName: activeMall.mall_name }));
+      }
+
+      if (!usrRes.error && Array.isArray(usrRes.data) && usrRes.data.length > 0) {
+        const mapped = usrRes.data.map(mapUserFromDb);
         setUsers(mapped);
         setSelectedUserId((prev) => (mapped.some((m) => m.id === prev) ? prev : mapped[0].id));
+      } else {
+        setUsers([]);
+        setSelectedUserId("");
       }
-    }
 
-    setUnits(unitsRes.data ? unitsRes.data.map(mapUnitFromDb) : []);
-    setInvoices(invoicesRes.data ? invoicesRes.data.map(mapInvoiceFromDb) : []);
-    setTickets(ticketsRes.data ? ticketsRes.data.map(mapTicketFromDb) : []);
-    setAnnouncements(announcementsRes.data || []);
-    setExpenses(expensesRes?.data ? expensesRes.data.map(mapExpenseFromDb) : []);
-  }, []);
+      setUnits(uRes.data ? uRes.data.map(mapUnitFromDb) : []);
+      setInvoices(iRes.data ? iRes.data.map(mapInvoiceFromDb) : []);
+      setTickets(tRes.data ? tRes.data.map(mapTicketFromDb) : []);
+      setAnnouncements(aRes.data || []);
+      setExpenses(eRes?.data ? eRes.data.map(mapExpenseFromDb) : []);
+    },
+    [activeMall, byMall]
+  );
 
   const handleRefreshDashboard = useCallback(async () => {
     setIsRefreshing(true);
@@ -280,22 +358,20 @@ export default function App() {
   );
 
   useEffect(() => {
-    loadFromSupabase(false);
-  }, [loadFromSupabase]);
+    if (activeMall) {
+      loadFromSupabase(false);
+    }
+  }, [loadFromSupabase, activeMall]);
 
   const handleChangeOwnPassword = async (oldPassword, newPassword) => {
-    if (!currentUser) return false;
-    if (currentUser.password !== oldPassword) return false;
-
+    if (!currentUser || currentUser.password !== oldPassword) return false;
     setUsers((prev) =>
       prev.map((u) => (u.id === currentUser.id ? { ...u, password: newPassword } : u))
     );
-
     if (supabase) {
-      await supabase
-        .from("portal_users")
-        .update({ password: newPassword })
-        .eq("id", currentUser.id);
+      await byMall(
+        supabase.from("portal_users").update({ password: newPassword }).eq("id", currentUser.id)
+      );
     }
     return true;
   };
@@ -304,12 +380,10 @@ export default function App() {
     setUsers((prev) =>
       prev.map((u) => (u.id === userId ? { ...u, password: newPassword } : u))
     );
-
     if (supabase) {
-      await supabase
-        .from("portal_users")
-        .update({ password: newPassword })
-        .eq("id", userId);
+      await byMall(
+        supabase.from("portal_users").update({ password: newPassword }).eq("id", userId)
+      );
     }
     setNoticeMessage("تم تحديث كلمة المرور للمستخدم بنجاح.");
   };
@@ -318,12 +392,10 @@ export default function App() {
     const matchedFloor = mallConfig.floors.find((f) => f.name === floorName);
     const nextCode = (matchedFloor?.code || "").trim();
     const existingCodes = mallConfig.floors.map((f) => (f.code || "").trim()).filter(Boolean);
-
     setNewUnit((prev) => {
       const currentId = prev.id.trim();
       const isEmptyOrJustPrefix =
         !currentId || existingCodes.some((c) => currentId === c || currentId === `${c}-`);
-
       return {
         ...prev,
         floor: floorName,
@@ -363,22 +435,30 @@ export default function App() {
     }
   };
 
+  const handleResetMall = () => {
+    handleLogoutUser();
+    setActiveMall(null);
+    setRoleChoice(null);
+    setMallInput("");
+    setMallError("");
+    if (typeof window !== "undefined") {
+      sessionStorage.removeItem("mms_active_mall");
+    }
+  };
+
   const handleAddExpense = async (expenseData) => {
     const newRecord = {
       id: `EXP-${Date.now().toString().slice(-6)}`,
       ...expenseData,
     };
-
     setExpenses((prev) => [newRecord, ...prev]);
-
     if (supabase) {
-      const { error } = await supabase.from("expenses").upsert(mapExpenseToDb(newRecord));
+      const { error } = await supabase.from("expenses").upsert(withMall(mapExpenseToDb(newRecord)));
       if (error) {
         setNoticeMessage(`تم تسجيل المصروف محلياً لكن فشل الحفظ في Supabase: ${error.message}`);
         return true;
       }
     }
-
     setNoticeMessage(
       `تم تسجيل المصروف "${newRecord.title}" بقيمة ${Number(newRecord.amount).toLocaleString()} ج.م.`
     );
@@ -388,22 +468,17 @@ export default function App() {
   const handleUpdateExpense = async (expenseId, patchData) => {
     const existing = expenses.find((e) => e.id === expenseId);
     if (!existing) return false;
-
     const updatedRecord = {
       ...existing,
       ...patchData,
       id: existing.id,
       date: existing.date || new Date().toISOString().split("T")[0],
     };
-
     setExpenses((prev) => prev.map((e) => (e.id === expenseId ? updatedRecord : e)));
-
     if (supabase) {
-      const { error } = await supabase
-        .from("expenses")
-        .update(mapExpenseToDb(updatedRecord))
-        .eq("id", expenseId);
-
+      const { error } = await byMall(
+        supabase.from("expenses").update(withMall(mapExpenseToDb(updatedRecord))).eq("id", expenseId)
+      );
       if (error) {
         setNoticeMessage(
           `تم تعديل طلب الصرف محلياً لكن فشل التحديث في Supabase: ${error.message}`
@@ -411,7 +486,6 @@ export default function App() {
         return true;
       }
     }
-
     setNoticeMessage(`تم تحديث طلب الصرف ${expenseId} بنجاح.`);
     return true;
   };
@@ -419,7 +493,6 @@ export default function App() {
   const handleCreateUser = async (e) => {
     e.preventDefault();
     if (!newUserForm.name.trim() || !newUserForm.password.trim()) return;
-
     const created = {
       id: `USR-${Math.floor(1000 + Math.random() * 8999)}`,
       name: newUserForm.name.trim(),
@@ -428,17 +501,24 @@ export default function App() {
       password: newUserForm.password.trim(),
       permissions: { ...newUserForm.permissions },
     };
-
     setUsers((prev) => [...prev, created]);
     if (supabase) {
-      const { error } = await supabase.from("portal_users").upsert(mapUserToDb(created));
+      const { error } = await supabase.from("portal_users").insert(
+        withMall({
+          id: created.id,
+          name: created.name,
+          role_title: created.roleTitle,
+          badge: created.badge,
+          password: created.password,
+          permissions: created.permissions,
+        })
+      );
       setNoticeMessage(
         error
           ? `تم إنشاء المستخدم محلياً لكن فشل الحفظ في Supabase: ${error.message}`
           : `تم إنشاء المستخدم "${created.name}" وحفظ صلاحياته.`
       );
     }
-
     setNewUserForm({
       name: "",
       roleTitle: "موظف تشغيل",
@@ -463,7 +543,9 @@ export default function App() {
     const nextPerms = { ...target.permissions, [permKey]: !target.permissions[permKey] };
     setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, permissions: nextPerms } : u)));
     if (supabase) {
-      await supabase.from("portal_users").update({ permissions: nextPerms }).eq("id", userId);
+      await byMall(
+        supabase.from("portal_users").update({ permissions: nextPerms }).eq("id", userId)
+      );
     }
   };
 
@@ -477,14 +559,8 @@ export default function App() {
     const occupancyRate =
       totalConfiguredUnits > 0 ? ((occupiedCount / totalConfiguredUnits) * 100).toFixed(1) : 0;
     const totalBilled = invoices.reduce((sum, inv) => sum + (Number(inv.amount) || 0), 0);
-    const totalCollected = invoices.reduce(
-      (sum, inv) => sum + getInvoiceBreakdown(inv).paid,
-      0
-    );
-    const totalPending = invoices.reduce(
-      (sum, inv) => sum + getInvoiceBreakdown(inv).remaining,
-      0
-    );
+    const totalCollected = invoices.reduce((sum, inv) => sum + getInvoiceBreakdown(inv).paid, 0);
+    const totalPending = invoices.reduce((sum, inv) => sum + getInvoiceBreakdown(inv).remaining, 0);
     const openTicketsCount = tickets.filter((t) => t.status !== "resolved").length;
     const expiringLeasesCount = units.filter(
       (u) =>
@@ -516,20 +592,22 @@ export default function App() {
       unitsCount: Math.max(0, Number(f.unitsCount) || 0),
     }));
     const updatedConfig = {
-      mallName: draftConfig.mallName.trim() || DEFAULT_MALL_CONFIG.mallName,
+      mallName: draftConfig.mallName.trim() || activeMall.mall_name,
       floors: cleanedFloors,
     };
-
     setMallConfig(updatedConfig);
     setDraftConfig(updatedConfig);
 
     if (supabase) {
-      const { error } = await supabase.from("mall_settings").upsert({
-        id: 1,
-        mall_name: updatedConfig.mallName,
-        floors: updatedConfig.floors,
-        updated_at: new Date().toISOString(),
-      });
+      const { error } = await supabase.from("mall_settings").upsert(
+        {
+          mall_code: mallCode,
+          mall_name: updatedConfig.mallName,
+          floors: updatedConfig.floors,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "mall_code" }
+      );
       setNoticeMessage(
         error
           ? `تم حفظ الإعدادات محلياً لكن فشل حفظها في قاعدة البيانات: ${error.message}`
@@ -561,7 +639,6 @@ export default function App() {
   const handleAddUnit = async (e) => {
     e.preventDefault();
     if (!newUnit.id.trim() || !newUnit.tenant.trim()) return;
-
     const isOwner = newUnit.ownershipType === "مالك";
     const isSubleased = isOwner ? Boolean(newUnit.isSubleased) : false;
 
@@ -584,7 +661,7 @@ export default function App() {
 
     setUnits((prev) => [...prev, unitRecord]);
     if (supabase) {
-      const { error } = await supabase.from("units").upsert(mapUnitToDb(unitRecord));
+      const { error } = await supabase.from("units").upsert(withMall(mapUnitToDb(unitRecord)));
       setNoticeMessage(
         error
           ? `تمت الإضافة محلياً لكن حدث خطأ في حفظ قاعدة البيانات: ${error.message}`
@@ -672,19 +749,20 @@ export default function App() {
         reason: editUnitForm.archiveReason || "إنهاء / أرشفة العقد السابق",
       };
       nextHistory = [historyEntry, ...nextHistory];
-
       if (supabase) {
-        await supabase.from("unit_contract_history").upsert({
-          id: historyEntry.id,
-          unit_id: newId,
-          party_name: historyEntry.partyName,
-          ownership_type: historyEntry.ownershipType,
-          amount: historyEntry.amount,
-          start_date: "",
-          end_date: historyEntry.endDate,
-          archived_at: historyEntry.archivedAt,
-          reason: historyEntry.reason,
-        });
+        await supabase.from("unit_contract_history").upsert(
+          withMall({
+            id: historyEntry.id,
+            unit_id: newId,
+            party_name: historyEntry.partyName,
+            ownership_type: historyEntry.ownershipType,
+            amount: historyEntry.amount,
+            start_date: "",
+            end_date: historyEntry.endDate,
+            archived_at: historyEntry.archivedAt,
+            reason: historyEntry.reason,
+          })
+        );
       }
     }
 
@@ -717,19 +795,19 @@ export default function App() {
     };
 
     setUnits((prev) => prev.map((u) => (u.id === editingUnitOriginalId ? updatedRecord : u)));
-
     if (supabase) {
-      const { error: upsertErr } = await supabase.from("units").upsert(mapUnitToDb(updatedRecord));
+      const { error: upsertErr } = await supabase
+        .from("units")
+        .upsert(withMall(mapUnitToDb(updatedRecord)));
       if (upsertErr) {
         setNoticeMessage(`تم التعديل محلياً لكن فشل الحفظ في قاعدة البيانات: ${upsertErr.message}`);
       } else {
         if (newId !== editingUnitOriginalId) {
-          await supabase.from("units").delete().eq("id", editingUnitOriginalId);
+          await byMall(supabase.from("units").delete().eq("id", editingUnitOriginalId));
         }
         setNoticeMessage(`تم تحديث بيانات الوحدة ${updatedRecord.id} بنجاح.`);
       }
     }
-
     setEditingUnitOriginalId(null);
     setEditUnitForm(null);
   };
@@ -743,14 +821,12 @@ export default function App() {
         t.unitId === unit.id &&
         (t.status !== "resolved" || (t.billingType === "خارج العقد" && !t.invoiceIssued))
     );
-
     if (unpaidInvoices.length > 0 || openOrUnpaidTickets.length > 0) {
       setNoticeMessage(
         `لا يمكن حذف الوحدة ${unit.id} لوجود مطالبات غير محصلة أو بلاغات صيانة معلقة؛ يجب تسويتها أو إغلاقها أولاً.`
       );
       return;
     }
-
     setDeleteTarget({ kind: "unit", id: unit.id, label: `الوحدة ${unit.id} (${unit.tenant})` });
   };
 
@@ -779,7 +855,7 @@ export default function App() {
 
     setInvoices((prev) => [invoiceRecord, ...prev]);
     if (supabase) {
-      await supabase.from("invoices").upsert(mapInvoiceToDb(invoiceRecord));
+      await supabase.from("invoices").upsert(withMall(mapInvoiceToDb(invoiceRecord)));
     }
 
     setNewInvoice({
@@ -802,14 +878,12 @@ export default function App() {
       Number.isFinite(requested) && requested > 0
         ? Math.min(info.remaining, requested)
         : info.remaining;
-
     if (delta <= 0) return;
 
     const nextPaid = info.paid + delta;
     const nextRemaining = Math.max(0, info.total - nextPaid);
     const nextStatus = nextRemaining === 0 ? "مدفوع" : "سداد جزئي";
     const today = new Date().toISOString().split("T")[0];
-
     const updatedInvoice = {
       ...target,
       paidAmount: nextPaid,
@@ -818,40 +892,32 @@ export default function App() {
     };
 
     setInvoices((prev) => prev.map((inv) => (inv.id === invoiceId ? updatedInvoice : inv)));
-
     if (supabase) {
-      const { error } = await supabase
-        .from("invoices")
-        .update({
-          paid_amount: nextPaid,
-          status: nextStatus,
-          payment_date: today,
-        })
-        .eq("id", invoiceId);
-
-      if (error) {
-        await supabase
+      const { error } = await byMall(
+        supabase
           .from("invoices")
-          .update({ status: nextStatus, payment_date: today })
-          .eq("id", invoiceId);
+          .update({ paid_amount: nextPaid, status: nextStatus, payment_date: today })
+          .eq("id", invoiceId)
+      );
+      if (error) {
+        await byMall(
+          supabase
+            .from("invoices")
+            .update({ status: nextStatus, payment_date: today })
+            .eq("id", invoiceId)
+        );
       }
     }
-
-    if (nextRemaining > 0) {
-      setNoticeMessage(
-        `تم تحصيل ${delta.toLocaleString()} ج.م كسداد جزئي للمطالبة ${invoiceId}، ومتبقي مديونية ${nextRemaining.toLocaleString()} ج.م.`
-      );
-    } else {
-      setNoticeMessage(
-        `تم تحصيل ${delta.toLocaleString()} ج.م وتسوية المطالبة ${invoiceId} بالكامل في الخزينة.`
-      );
-    }
+    setNoticeMessage(
+      nextRemaining > 0
+        ? `تم تحصيل ${delta.toLocaleString()} ج.م كسداد جزئي للمطالبة ${invoiceId}، ومتبقي مديونية ${nextRemaining.toLocaleString()} ج.م.`
+        : `تم تحصيل ${delta.toLocaleString()} ج.م وتسوية المطالبة ${invoiceId} بالكامل في الخزينة.`
+    );
   };
 
   const handleAddTicket = async (e) => {
     e.preventDefault();
     if (!newTicket.unitId || !newTicket.title.trim()) return;
-
     const ticketRecord = {
       id: `TCK-${Math.floor(200 + Math.random() * 799)}`,
       unitId: newTicket.unitId,
@@ -869,12 +935,10 @@ export default function App() {
       invoiceIssued: false,
       invoiceId: null,
     };
-
     setTickets((prev) => [ticketRecord, ...prev]);
     if (supabase) {
-      await supabase.from("tickets").upsert(mapTicketToDb(ticketRecord));
+      await supabase.from("tickets").upsert(withMall(mapTicketToDb(ticketRecord)));
     }
-
     setNewTicket({
       unitId: units[0]?.id || "",
       title: "",
@@ -892,7 +956,6 @@ export default function App() {
       setNoticeMessage(`يرجى إدخال مبلغ الصيانة خارج العقد للبلاغ ${ticketId}.`);
       return;
     }
-
     const patch = {
       billingType,
       serviceFee: feeNum,
@@ -905,20 +968,21 @@ export default function App() {
           : "داخل العقد (لا يُحصّل من العميل)"
         : "بانتظار الموافقة",
     };
-
     setTickets((prev) => prev.map((t) => (t.id === ticketId ? { ...t, ...patch } : t)));
     if (supabase) {
-      await supabase
-        .from("tickets")
-        .update({
-          billing_type: patch.billingType,
-          service_fee: patch.serviceFee,
-          assigned_to: patch.assignedTo,
-          deposit_covered: patch.depositCovered,
-          approval_status: patch.approvalStatus,
-          payment_status: patch.paymentStatus,
-        })
-        .eq("id", ticketId);
+      await byMall(
+        supabase
+          .from("tickets")
+          .update({
+            billing_type: patch.billingType,
+            service_fee: patch.serviceFee,
+            assigned_to: patch.assignedTo,
+            deposit_covered: patch.depositCovered,
+            approval_status: patch.approvalStatus,
+            payment_status: patch.paymentStatus,
+          })
+          .eq("id", ticketId)
+      );
     }
   };
 
@@ -934,18 +998,19 @@ export default function App() {
           ? target.assignedTo
           : "فني الصيانة (تم التوجيه بعد الموافقة)",
     };
-
     setTickets((prev) => prev.map((t) => (t.id === ticketId ? { ...t, ...patch } : t)));
     if (supabase) {
-      await supabase
-        .from("tickets")
-        .update({
-          approval_status: patch.approvalStatus,
-          payment_status: patch.paymentStatus,
-          status: patch.status,
-          assigned_to: patch.assignedTo,
-        })
-        .eq("id", ticketId);
+      await byMall(
+        supabase
+          .from("tickets")
+          .update({
+            approval_status: patch.approvalStatus,
+            payment_status: patch.paymentStatus,
+            status: patch.status,
+            assigned_to: patch.assignedTo,
+          })
+          .eq("id", ticketId)
+      );
     }
   };
 
@@ -965,45 +1030,35 @@ export default function App() {
     const today = new Date().toISOString().split("T")[0];
 
     if (feeNum > 0 && !ticket.invoiceIssued) {
-      if (ticket.billingType === "خارج العقد") {
-        const matchedUnit = units.find((u) => u.id === ticket.unitId);
-        const partyName =
-          matchedUnit?.ownershipType === "مالك" &&
+      const matchedUnit = units.find((u) => u.id === ticket.unitId);
+      const isOut = ticket.billingType === "خارج العقد";
+      issuedInvoiceId = `${isOut ? "INV-MNT" : "INV-DEP"}-${ticket.id}-${Math.floor(
+        10 + Math.random() * 89
+      )}`;
+      const partyName = isOut
+        ? matchedUnit?.ownershipType === "مالك" &&
           matchedUnit?.isSubleased &&
           matchedUnit?.subtenantName
-            ? `${matchedUnit.subtenantName} (وحدة ${ticket.unitId} - مالك: ${matchedUnit.tenant})`
-            : matchedUnit?.tenant || `وحدة ${ticket.unitId}`;
+          ? `${matchedUnit.subtenantName} (وحدة ${ticket.unitId} - مالك: ${matchedUnit.tenant})`
+          : matchedUnit?.tenant || `وحدة ${ticket.unitId}`
+        : `الجهة المسؤولة عن وديعة الصيانة (وحدة ${ticket.unitId})`;
 
-        issuedInvoiceId = `INV-MNT-${ticket.id}-${Math.floor(10 + Math.random() * 89)}`;
-        const newInv = {
-          id: issuedInvoiceId,
-          unitId: ticket.unitId,
-          tenant: partyName,
-          amount: feeNum,
-          paidAmount: 0,
-          type: `صيانة خارج العقد (${ticket.title} - ${ticket.id})`,
-          dueDate: today,
-          status: "قيد الانتظار",
-          paymentDate: "-",
-        };
-        setInvoices((prev) => [newInv, ...prev]);
-        if (supabase) await supabase.from("invoices").upsert(mapInvoiceToDb(newInv));
-      } else if (ticket.billingType === "داخل العقد") {
-        issuedInvoiceId = `INV-DEP-${ticket.id}-${Math.floor(10 + Math.random() * 89)}`;
-        const depositPartyName = `الجهة المسؤولة عن وديعة الصيانة (وحدة ${ticket.unitId})`;
-        const newInv = {
-          id: issuedInvoiceId,
-          unitId: ticket.unitId,
-          tenant: depositPartyName,
-          amount: feeNum,
-          paidAmount: 0,
-          type: `صيانة داخل العقد - مصنعيات وقطع غيار (${ticket.title} - ${ticket.id})`,
-          dueDate: today,
-          status: "قيد الانتظار",
-          paymentDate: "-",
-        };
-        setInvoices((prev) => [newInv, ...prev]);
-        if (supabase) await supabase.from("invoices").upsert(mapInvoiceToDb(newInv));
+      const newInv = {
+        id: issuedInvoiceId,
+        unitId: ticket.unitId,
+        tenant: partyName,
+        amount: feeNum,
+        paidAmount: 0,
+        type: isOut
+          ? `صيانة خارج العقد (${ticket.title} - ${ticket.id})`
+          : `صيانة داخل العقد - مصنعيات وقطع غيار (${ticket.title} - ${ticket.id})`,
+        dueDate: today,
+        status: "قيد الانتظار",
+        paymentDate: "-",
+      };
+      setInvoices((prev) => [newInv, ...prev]);
+      if (supabase) {
+        await supabase.from("invoices").upsert(withMall(mapInvoiceToDb(newInv)));
       }
     }
 
@@ -1022,15 +1077,17 @@ export default function App() {
 
     setTickets((prev) => prev.map((t) => (t.id === ticketId ? updatedTicket : t)));
     if (supabase) {
-      await supabase
-        .from("tickets")
-        .update({
-          status: updatedTicket.status,
-          invoice_issued: updatedTicket.invoiceIssued,
-          invoice_id: updatedTicket.invoiceId,
-          payment_status: updatedTicket.paymentStatus,
-        })
-        .eq("id", ticketId);
+      await byMall(
+        supabase
+          .from("tickets")
+          .update({
+            status: updatedTicket.status,
+            invoice_issued: updatedTicket.invoiceIssued,
+            invoice_id: updatedTicket.invoiceId,
+            payment_status: updatedTicket.paymentStatus,
+          })
+          .eq("id", ticketId)
+      );
     }
   };
 
@@ -1043,7 +1100,9 @@ export default function App() {
       date: new Date().toISOString().split("T")[0],
     };
     setAnnouncements((prev) => [record, ...prev]);
-    if (supabase) await supabase.from("announcements").insert(record);
+    if (supabase) {
+      await supabase.from("announcements").insert(withMall(record));
+    }
     setNewAnnouncement({ title: "", content: "", priority: "عادي", target: "جميع المستأجرين" });
     setShowAnnouncementModal(false);
   };
@@ -1054,14 +1113,14 @@ export default function App() {
     setDeleteTarget(null);
 
     const setters = {
-      unit: () => setUnits((prev) => prev.filter((item) => item.id !== id)),
-      invoice: () => setInvoices((prev) => prev.filter((item) => item.id !== id)),
-      ticket: () => setTickets((prev) => prev.filter((item) => item.id !== id)),
-      announcement: () => setAnnouncements((prev) => prev.filter((item) => item.id !== id)),
-      user: () => setUsers((prev) => prev.filter((item) => item.id !== id)),
-      expense: () => setExpenses((prev) => prev.filter((item) => item.id !== id)),
+      unit: setUnits,
+      invoice: setInvoices,
+      ticket: setTickets,
+      announcement: setAnnouncements,
+      user: setUsers,
+      expense: setExpenses,
     };
-    setters[kind]?.();
+    setters[kind]?.((prev) => prev.filter((item) => item.id !== id));
 
     const tableMap = {
       unit: "units",
@@ -1072,7 +1131,7 @@ export default function App() {
       expense: "expenses",
     };
     if (supabase && tableMap[kind]) {
-      await supabase.from(tableMap[kind]).delete().eq("id", id);
+      await byMall(supabase.from(tableMap[kind]).delete().eq("id", id));
     }
   };
 
@@ -1089,7 +1148,9 @@ export default function App() {
       return;
     }
     setTickets((prev) => prev.map((t) => (t.id === ticketId ? { ...t, status: newStatus } : t)));
-    if (supabase) await supabase.from("tickets").update({ status: newStatus }).eq("id", ticketId);
+    if (supabase) {
+      await byMall(supabase.from("tickets").update({ status: newStatus }).eq("id", ticketId));
+    }
   };
 
   const filteredUnits = useMemo(() => {
@@ -1118,8 +1179,9 @@ export default function App() {
         i.tenant.toLowerCase().includes(q) ||
         i.id.toLowerCase().includes(q) ||
         i.unitId.toLowerCase().includes(q);
-      if (invoiceFilter === "الكل") return matchesSearch;
-      return matchesSearch && getInvoiceBreakdown(i).statusLabel === invoiceFilter;
+      return invoiceFilter === "الكل"
+        ? matchesSearch
+        : matchesSearch && getInvoiceBreakdown(i).statusLabel === invoiceFilter;
     });
   }, [invoices, searchQuery, invoiceFilter]);
 
@@ -1146,83 +1208,164 @@ export default function App() {
     );
   }
 
-  if (!currentUser) {
-    const chosenUser = users.find((u) => u.id === selectedUserId) || users[0];
+  if (!activeMall || !roleChoice || !currentUser) {
+    const loginOptions = users.length > 0 ? users : INITIAL_USERS;
+    const chosenUser = loginOptions.find((u) => u.id === selectedUserId) || loginOptions[0];
+
     return (
       <div
         dir="rtl"
         className="min-h-screen bg-[#070F1B] text-slate-100 flex items-center justify-center p-4 font-sans"
       >
         <div className="bg-[#0B192C] border border-slate-800 rounded-2xl p-6 w-full max-w-md space-y-5 shadow-2xl">
-          <div className="flex flex-col items-center border-b border-slate-800 pb-4 gap-3">
+          <div className="flex flex-col items-center border-b border-slate-800 pb-4 gap-2 text-center">
             <BrandLogoBlock compact />
-            <Link
-              href="/portal"
-              className="text-xs text-[#00D8F6] hover:underline inline-flex items-center gap-1"
-            >
-              بوابة الوحدة <ExternalLink className="w-3 h-3" />
-            </Link>
-          </div>
-
-          <form onSubmit={handleLoginSubmit} className="space-y-4 text-xs">
-            <div>
-              <label className="block text-slate-300 mb-1.5 font-semibold">اختيار المستخدم</label>
-              <select
-                value={selectedUserId}
-                onChange={(e) => {
-                  setSelectedUserId(e.target.value);
-                  setLoginError("");
-                }}
-                className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-3 text-slate-100 focus:outline-none focus:border-[#00D8F6]"
-              >
-                {users.map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.name} — {u.roleTitle}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {chosenUser && (
-              <div className="bg-[#070F1B] border border-slate-800 rounded-xl p-3 space-y-1.5">
-                <p className="text-[10px] text-slate-400">صلاحيات الحساب المحدد:</p>
-                <div className="flex flex-wrap gap-1.5">
-                  {ALL_PERMISSION_KEYS.filter((p) => chosenUser.permissions[p.key]).map((p) => (
-                    <span
-                      key={p.key}
-                      className="px-2 py-0.5 rounded bg-[#00D8F6]/10 text-[#00D8F6] border border-[#00D8F6]/20 text-[10px] font-semibold"
-                    >
-                      {p.label}
-                    </span>
-                  ))}
-                </div>
+            {activeMall && (
+              <div className="inline-flex items-center gap-1.5 text-xs text-[#00D8F6] font-bold bg-[#070F1B] px-3 py-1 rounded-full border border-slate-800">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>
+                  {activeMall.mall_name} ({activeMall.mall_code})
+                </span>
               </div>
             )}
+          </div>
 
-            <div>
-              <label className="block text-slate-300 mb-1.5 font-semibold">كلمة المرور</label>
-              <div className="relative">
-                <Lock className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2" />
+          {!activeMall && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                verifyMall();
+              }}
+              className="space-y-4 text-xs"
+            >
+              <div>
+                <label className="block text-slate-300 mb-1.5 font-semibold">كود المول</label>
                 <input
                   required
-                  type="password"
-                  value={loginPasswordInput}
-                  onChange={(e) => setLoginPasswordInput(e.target.value)}
-                  placeholder="أدخل كلمة المرور"
-                  className="w-full bg-[#070F1B] border border-slate-700 rounded-xl pr-10 pl-3 py-3 text-slate-100 focus:outline-none focus:border-[#00D8F6]"
+                  type="text"
+                  value={mallInput}
+                  onChange={(e) => setMallInput(e.target.value)}
+                  className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-3 text-slate-100 uppercase text-center font-bold focus:outline-none focus:border-[#00D8F6]"
                 />
               </div>
+              {mallError && (
+                <p className="text-rose-400 text-[11px] font-semibold text-center">{mallError}</p>
+              )}
+              <button
+                type="submit"
+                disabled={checkingMall}
+                className="w-full bg-gradient-to-r from-[#00D8F6] to-blue-600 text-slate-950 font-bold py-2.5 rounded-xl hover:brightness-110 transition"
+              >
+                {checkingMall ? "جاري التحقق..." : "تأكيد المول"}
+              </button>
+            </form>
+          )}
+
+          {activeMall && !roleChoice && (
+            <div className="space-y-3 text-xs">
+              <p className="text-slate-400 text-center font-semibold">اختر جهة الدخول:</p>
+              <div className="grid grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => setRoleChoice("admin")}
+                  className="bg-[#070F1B] hover:bg-[#00D8F6]/10 border border-slate-800 hover:border-[#00D8F6]/50 rounded-xl p-4 flex flex-col items-center gap-2 transition"
+                >
+                  <ShieldCheck className="w-6 h-6 text-[#00D8F6]" />
+                  <span className="font-bold text-white">إدارة المول</span>
+                </button>
+                <Link
+                  href={`/portal?mall=${encodeURIComponent(activeMall.mall_code)}`}
+                  className="bg-[#070F1B] hover:bg-emerald-500/10 border border-slate-800 hover:border-emerald-500/40 rounded-xl p-4 flex flex-col items-center gap-2 transition"
+                >
+                  <UserCheck className="w-6 h-6 text-emerald-400" />
+                  <span className="font-bold text-white">بوابة الوحدات</span>
+                </Link>
+              </div>
+              <div className="pt-2 text-center">
+                <button
+                  type="button"
+                  onClick={handleResetMall}
+                  className="text-slate-400 hover:text-white inline-flex items-center gap-1"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" /> تغيير المول
+                </button>
+              </div>
             </div>
+          )}
 
-            {loginError && <p className="text-rose-400 text-[11px] font-semibold">{loginError}</p>}
+          {activeMall && roleChoice === "admin" && !currentUser && (
+            <form onSubmit={handleLoginSubmit} className="space-y-4 text-xs">
+              <div>
+                <label className="block text-slate-300 mb-1.5 font-semibold">اختيار المستخدم</label>
+                <select
+                  value={selectedUserId}
+                  onChange={(e) => {
+                    setSelectedUserId(e.target.value);
+                    setLoginError("");
+                  }}
+                  className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-3 text-slate-100 focus:outline-none focus:border-[#00D8F6]"
+                >
+                  {loginOptions.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.name} — {u.roleTitle}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-            <button
-              type="submit"
-              className="w-full bg-gradient-to-r from-[#00D8F6] to-blue-600 text-slate-950 font-bold py-2.5 rounded-xl hover:brightness-110 transition"
-            >
-              دخول إلى لوحة التحكم
-            </button>
-          </form>
+              {chosenUser && (
+                <div className="bg-[#070F1B] border border-slate-800 rounded-xl p-3 space-y-1.5">
+                  <p className="text-[10px] text-slate-400">صلاحيات الحساب المحدد:</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {ALL_PERMISSION_KEYS.filter((p) => chosenUser.permissions[p.key]).map((p) => (
+                      <span
+                        key={p.key}
+                        className="px-2 py-0.5 rounded bg-[#00D8F6]/10 text-[#00D8F6] border border-[#00D8F6]/20 text-[10px] font-semibold"
+                      >
+                        {p.label}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-slate-300 mb-1.5 font-semibold">كلمة المرور</label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    required
+                    type="password"
+                    value={loginPasswordInput}
+                    onChange={(e) => setLoginPasswordInput(e.target.value)}
+                    className="w-full bg-[#070F1B] border border-slate-700 rounded-xl pr-10 pl-3 py-3 text-slate-100 focus:outline-none focus:border-[#00D8F6]"
+                  />
+                </div>
+              </div>
+
+              {loginError && <p className="text-rose-400 text-[11px] font-semibold">{loginError}</p>}
+
+              <button
+                type="submit"
+                className="w-full bg-gradient-to-r from-[#00D8F6] to-blue-600 text-slate-950 font-bold py-2.5 rounded-xl hover:brightness-110 transition"
+              >
+                دخول إلى لوحة التحكم
+              </button>
+
+              <div className="pt-1 flex items-center justify-between text-slate-400">
+                <button
+                  type="button"
+                  onClick={() => setRoleChoice(null)}
+                  className="hover:text-white inline-flex items-center gap-1"
+                >
+                  <RotateCcw className="w-3 h-3" /> رجوع للاختيار
+                </button>
+                <button type="button" onClick={handleResetMall} className="hover:text-white">
+                  تغيير المول
+                </button>
+              </div>
+            </form>
+          )}
         </div>
       </div>
     );
@@ -1243,7 +1386,7 @@ export default function App() {
             <div className="mt-4 pt-3 border-t border-slate-800/60 flex items-center justify-between text-xs text-slate-400">
               <span className="flex items-center gap-1.5 text-slate-300 font-semibold">
                 <Building2 className="w-3.5 h-3.5 text-[#00D8F6]" />
-                {mallConfig.mallName}
+                {activeMall.mall_name}
               </span>
               <span
                 className={`w-2.5 h-2.5 rounded-full ${dbConnected ? "bg-emerald-400" : "bg-amber-400"}`}
@@ -1302,15 +1445,14 @@ export default function App() {
 
           <div className="px-4 pb-4 space-y-2">
             <Link
-              href="/portal"
+              href={`/portal?mall=${encodeURIComponent(mallCode)}`}
               className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold bg-[#070F1B] hover:bg-slate-800 text-[#00D8F6] border border-[#00D8F6]/30 transition"
             >
               <span className="flex items-center gap-2">
-                <UserCheck className="w-4 h-4" /> دخول المالك / المستأجر
+                <UserCheck className="w-4 h-4" /> بوابة الوحدات
               </span>
               <ExternalLink className="w-3.5 h-3.5" />
             </Link>
-
             <button
               type="button"
               onClick={handleLogoutUser}
@@ -1424,7 +1566,7 @@ export default function App() {
                   <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#00D8F6] bg-[#00D8F6]/10 px-2.5 py-0.5 rounded-full border border-[#00D8F6]/20 mb-2">
                     <Sparkles className="w-3 h-3" /> MMS • Mall Management System
                   </span>
-                  <h2 className="text-2xl font-black text-white">لوحة تحكم {mallConfig.mallName}</h2>
+                  <h2 className="text-2xl font-black text-white">لوحة تحكم {activeMall.mall_name}</h2>
                   <p className="text-slate-300 text-xs mt-1">
                     متابعة لحظية للوحدات والتحصيل والصيانة عبر نظام MMS.
                   </p>
@@ -1629,7 +1771,6 @@ export default function App() {
                   type="text"
                   value={newUnit.id}
                   onChange={(e) => setNewUnit({ ...newUnit, id: e.target.value })}
-                  placeholder="مثال: G-01 أو DX-02"
                   className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200 focus:outline-none focus:border-[#00D8F6]"
                 />
               </div>
@@ -1680,7 +1821,6 @@ export default function App() {
                   type="text"
                   value={newUnit.portalPassword}
                   onChange={(e) => setNewUnit({ ...newUnit, portalPassword: e.target.value })}
-                  placeholder="1234"
                   className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
                 />
               </div>
@@ -1717,7 +1857,6 @@ export default function App() {
                   type="text"
                   value={newUnit.area}
                   onChange={(e) => setNewUnit({ ...newUnit, area: e.target.value })}
-                  placeholder="100 م²"
                   className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-2.5 text-slate-200"
                 />
               </div>
@@ -1764,14 +1903,12 @@ export default function App() {
                       type="text"
                       value={newUnit.subtenantName}
                       onChange={(e) => setNewUnit({ ...newUnit, subtenantName: e.target.value })}
-                      placeholder="المستأجر"
                       className="bg-[#0B192C] border border-slate-700 rounded-lg p-2 text-slate-200"
                     />
                     <input
                       type="number"
                       value={newUnit.subleaseRent}
                       onChange={(e) => setNewUnit({ ...newUnit, subleaseRent: e.target.value })}
-                      placeholder="قيمة الإيجار"
                       className="bg-[#0B192C] border border-slate-700 rounded-lg p-2 text-slate-200"
                     />
                     <input
@@ -2076,7 +2213,7 @@ export default function App() {
                     <h3 className="text-lg font-black text-[#0B192C]">
                       {info.remaining === 0 && info.total > 0 ? "إيصال سداد" : "بيان مطالبة"}
                     </h3>
-                    <p className="text-slate-500">{mallConfig.mallName}</p>
+                    <p className="text-slate-500">{activeMall.mall_name}</p>
                   </div>
                   <span className="font-mono font-bold">{selectedInvoice.id}</span>
                 </div>
