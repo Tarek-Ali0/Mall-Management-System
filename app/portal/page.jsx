@@ -774,26 +774,6 @@ export default function PortalPage() {
             />
           </nav>
         </div>
-
-        <div className="p-4 border-t border-slate-800/80 space-y-2 text-xs">
-          <button
-            type="button"
-            onClick={() => {
-              setPassMsg("");
-              setShowPassModal(true);
-            }}
-            className="w-full bg-slate-800 hover:bg-slate-700 text-[#00D8F6] border border-slate-700 px-3 py-2.5 rounded-xl font-bold flex items-center justify-center gap-1.5 transition"
-          >
-            <KeyRound className="w-4 h-4" /> تغيير كلمة المرور
-          </button>
-          <button
-            type="button"
-            onClick={handleLogout}
-            className="w-full bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 px-3 py-2.5 rounded-xl font-bold flex items-center justify-center gap-1.5 transition"
-          >
-            <LogOut className="w-4 h-4" /> خروج
-          </button>
-        </div>
       </aside>
 
       <main className="flex-1 flex flex-col min-w-0">
@@ -845,6 +825,26 @@ export default function PortalPage() {
           {activeTab === "tickets" && renderTicketsCard()}
           {activeTab === "invoices" && renderInvoicesCard()}
           {activeTab === "announcements" && renderAnnouncementsCard()}
+
+          <div className="pt-4 border-t border-slate-800/80 flex flex-wrap items-center justify-end gap-3 text-xs">
+            <button
+              type="button"
+              onClick={() => {
+                setPassMsg("");
+                setShowPassModal(true);
+              }}
+              className="bg-slate-800 hover:bg-slate-700 text-[#00D8F6] border border-slate-700 px-4 py-2.5 rounded-xl font-bold flex items-center justify-center gap-1.5 transition"
+            >
+              <KeyRound className="w-4 h-4" /> تغيير كلمة المرور
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 px-4 py-2.5 rounded-xl font-bold flex items-center justify-center gap-1.5 transition"
+            >
+              <LogOut className="w-4 h-4" /> خروج
+            </button>
+          </div>
         </div>
       </main>
 
