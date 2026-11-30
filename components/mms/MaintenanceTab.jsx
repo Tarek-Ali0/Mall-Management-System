@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { Wrench, Plus, Trash2, ThumbsUp, FileCheck2 } from "lucide-react";
 
 export default function MaintenanceTab({
@@ -101,13 +101,22 @@ function KanbanColumn({ title, count, color, children }) {
 }
 
 function TicketCard({ ticket, canManageTickets, canDelete, onMove, onEvaluate, onApproveClient, onResolveAndInvoice, onDelete }) {
-  const [evalBillingType, setEvalBillingType] = useState(ticket.billingType === "خارج العقد" ? "خارج العقد" : "داخل العقد");
-  const [evalFee, setEvalFee] = useState(ticket.serviceFee ? String(ticket.serviceFee) : "");
-  const [evalTechnician, setEvalTechnician] = useState(
+  const getInitialBilling = () => (ticket.billingType === "خارج العقد" ? "خارج العقد" : "داخل العقد");
+  const getInitialFee = () => (ticket.serviceFee ? String(ticket.serviceFee) : "");
+  const getInitialTech = () =>
     ticket.assignedTo && !ticket.assignedTo.includes("بانتظار") && ticket.assignedTo !== "فني الصيانة"
       ? ticket.assignedTo
-      : ""
-  );
+      : "";
+
+  const [evalBillingType, setEvalBillingType] = useState(getInitialBilling);
+  const [evalFee, setEvalFee] = useState(getInitialFee);
+  const [evalTechnician, setEvalTechnician] = useState(getInitialTech);
+
+  useEffect(() => {
+    setEvalBillingType(getInitialBilling());
+    setEvalFee(getInitialFee());
+    setEvalTechnician(getInitialTech());
+  }, [ticket.id, ticket.billingType, ticket.serviceFee, ticket.assignedTo]);
 
   const isOutside = ticket.billingType === "خارج العقد";
   const isWaitingApproval = isOutside && ticket.approvalStatus !== "موافق عليه";
