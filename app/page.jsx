@@ -25,6 +25,7 @@ import {
   X,
   Archive,
   Wallet,
+  RefreshCw,
 } from "lucide-react";
 import { supabase } from "../lib/supabaseClient";
 import {
@@ -78,6 +79,7 @@ export default function App() {
   const [loginError, setLoginError] = useState("");
   const [loggedInUserId, setLoggedInUserId] = useState("");
   const [authReady, setAuthReady] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
 
   const [activeTab, setActiveTab] = useState("overview");
   const [searchQuery, setSearchQuery] = useState("");
@@ -256,6 +258,12 @@ export default function App() {
     setAnnouncements(announcementsRes.data || []);
     setExpenses(expensesRes?.data ? expensesRes.data.map(mapExpenseFromDb) : []);
   }, []);
+
+  const handleRefreshDashboard = useCallback(async () => {
+    setIsRefreshing(true);
+    await loadFromSupabase(true);
+    setIsRefreshing(false);
+  }, [loadFromSupabase]);
 
   const handleSelectTab = useCallback(
     (tabName) => {
@@ -1221,7 +1229,7 @@ export default function App() {
   }
 
   const perms = currentUser.permissions;
-  const canOpenSettings = perms.canManageSettings || perms.canManageUsers || true;
+  const canOpenSettings = Boolean(perms.canManageSettings || perms.canManageUsers);
 
   return (
     <div
@@ -1324,14 +1332,16 @@ export default function App() {
                 <p className="text-[10px] text-slate-400">{currentUser.roleTitle}</p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => handleSelectTab("settings")}
-              title="تغيير كلمة المرور والإعدادات"
-              className="text-slate-400 hover:text-[#00D8F6] p-1.5 rounded-lg bg-slate-800/60"
-            >
-              <KeyRound className="w-4 h-4" />
-            </button>
+            {canOpenSettings && (
+              <button
+                type="button"
+                onClick={() => handleSelectTab("settings")}
+                title="تغيير كلمة المرور والإعدادات"
+                className="text-slate-400 hover:text-[#00D8F6] p-1.5 rounded-lg bg-slate-800/60"
+              >
+                <KeyRound className="w-4 h-4" />
+              </button>
+            )}
           </div>
         </div>
       </aside>
@@ -1360,7 +1370,18 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 mr-auto sm:mr-0">
+          <div className="flex flex-wrap items-center gap-2.5 mr-auto sm:mr-0">
+            <button
+              type="button"
+              onClick={handleRefreshDashboard}
+              disabled={isRefreshing}
+              className="bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 transition disabled:opacity-60"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 text-[#00D8F6] ${isRefreshing ? "animate-spin" : ""}`}
+              />
+              {isRefreshing ? "جاري التحديث..." : "تحديث البيانات"}
+            </button>
             {perms.canManageUnits && (
               <button
                 type="button"
