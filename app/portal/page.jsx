@@ -724,55 +724,73 @@ export default function PortalPage() {
       dir="rtl"
       className="min-h-screen bg-[#070F1B] text-slate-100 text-right flex flex-col md:flex-row font-sans"
     >
-      <aside className="w-full md:w-72 bg-[#0B192C] border-b md:border-b-0 md:border-l border-slate-800 flex flex-col justify-between shrink-0">
-        <div>
-          <div className="p-5 border-b border-slate-800/80 bg-gradient-to-r from-[#0B192C] to-[#1E3E62]/30">
-            <BrandLogoBlock compact />
-            <div className="mt-4 pt-3 border-t border-slate-800/60 space-y-1 text-xs">
-              <p className="font-bold text-white flex items-center gap-1.5">
-                <Building2 className="w-3.5 h-3.5 text-[#00D8F6]" />
-                الوحدة {activeUnit.id}
-              </p>
-              <p className="text-[11px] text-slate-400 truncate">{activeUnit.tenant}</p>
-            </div>
+      <aside className="w-full md:w-72 bg-[#0B192C] border-b md:border-b-0 md:border-l border-slate-800 flex flex-col shrink-0">
+        <div className="p-5 border-b border-slate-800/80 bg-gradient-to-r from-[#0B192C] to-[#1E3E62]/30">
+          <BrandLogoBlock compact />
+          <div className="mt-4 pt-3 border-t border-slate-800/60 space-y-1 text-xs">
+            <p className="font-bold text-white flex items-center gap-1.5">
+              <Building2 className="w-3.5 h-3.5 text-[#00D8F6]" />
+              الوحدة {activeUnit.id}
+            </p>
+            <p className="text-[11px] text-slate-400 truncate">{activeUnit.tenant}</p>
           </div>
+        </div>
 
-          <nav className="p-4 space-y-1.5">
-            <PortalNavItem
-              icon={<LayoutDashboard className="w-4 h-4" />}
-              label="نظرة عامة"
-              active={activeTab === "overview"}
-              onClick={() => handleSelectTab("overview")}
-            />
-            <PortalNavItem
-              icon={<Building2 className="w-4 h-4" />}
-              label="ملخص العقد والسجل"
-              active={activeTab === "summary"}
-              onClick={() => handleSelectTab("summary")}
-            />
-            <PortalNavItem
-              icon={<Wrench className="w-4 h-4" />}
-              label="بلاغات الصيانة"
-              active={activeTab === "tickets"}
-              onClick={() => handleSelectTab("tickets")}
-              badge={unitTickets.length}
-              badgeColor="bg-amber-500/20 text-amber-400 border-amber-500/30"
-            />
-            <PortalNavItem
-              icon={<Receipt className="w-4 h-4" />}
-              label="المطالبات والفواتير"
-              active={activeTab === "invoices"}
-              onClick={() => handleSelectTab("invoices")}
-              badge={unitInvoices.length}
-            />
-            <PortalNavItem
-              icon={<BellRing className="w-4 h-4" />}
-              label="الإعلانات والتنبيهات"
-              active={activeTab === "announcements"}
-              onClick={() => handleSelectTab("announcements")}
-              badge={announcements.length}
-            />
-          </nav>
+        <nav className="p-4 space-y-1.5">
+          <PortalNavItem
+            icon={<LayoutDashboard className="w-4 h-4" />}
+            label="نظرة عامة"
+            active={activeTab === "overview"}
+            onClick={() => handleSelectTab("overview")}
+          />
+          <PortalNavItem
+            icon={<Building2 className="w-4 h-4" />}
+            label="ملخص العقد والسجل"
+            active={activeTab === "summary"}
+            onClick={() => handleSelectTab("summary")}
+          />
+          <PortalNavItem
+            icon={<Wrench className="w-4 h-4" />}
+            label="بلاغات الصيانة"
+            active={activeTab === "tickets"}
+            onClick={() => handleSelectTab("tickets")}
+            badge={unitTickets.length}
+            badgeColor="bg-amber-500/20 text-amber-400 border-amber-500/30"
+          />
+          <PortalNavItem
+            icon={<Receipt className="w-4 h-4" />}
+            label="المطالبات والفواتير"
+            active={activeTab === "invoices"}
+            onClick={() => handleSelectTab("invoices")}
+            badge={unitInvoices.length}
+          />
+          <PortalNavItem
+            icon={<BellRing className="w-4 h-4" />}
+            label="الإعلانات والتنبيهات"
+            active={activeTab === "announcements"}
+            onClick={() => handleSelectTab("announcements")}
+            badge={announcements.length}
+          />
+        </nav>
+
+        <div className="px-4 pb-5 pt-3 border-t border-slate-800/80 space-y-2 text-xs">
+          <button
+            type="button"
+            onClick={() => {
+              setPassMsg("");
+              setShowPassModal(true);
+            }}
+            className="w-full bg-slate-800 hover:bg-slate-700 text-[#00D8F6] border border-slate-700 px-3 py-2.5 rounded-xl font-bold flex items-center justify-center gap-1.5 transition"
+          >
+            <KeyRound className="w-4 h-4" /> تغيير كلمة المرور
+          </button>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="w-full bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 px-3 py-2.5 rounded-xl font-bold flex items-center justify-center gap-1.5 transition"
+          >
+            <LogOut className="w-4 h-4" /> خروج
+          </button>
         </div>
       </aside>
 
@@ -825,26 +843,6 @@ export default function PortalPage() {
           {activeTab === "tickets" && renderTicketsCard()}
           {activeTab === "invoices" && renderInvoicesCard()}
           {activeTab === "announcements" && renderAnnouncementsCard()}
-
-          <div className="pt-4 border-t border-slate-800/80 flex flex-wrap items-center justify-end gap-3 text-xs">
-            <button
-              type="button"
-              onClick={() => {
-                setPassMsg("");
-                setShowPassModal(true);
-              }}
-              className="bg-slate-800 hover:bg-slate-700 text-[#00D8F6] border border-slate-700 px-4 py-2.5 rounded-xl font-bold flex items-center justify-center gap-1.5 transition"
-            >
-              <KeyRound className="w-4 h-4" /> تغيير كلمة المرور
-            </button>
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 px-4 py-2.5 rounded-xl font-bold flex items-center justify-center gap-1.5 transition"
-            >
-              <LogOut className="w-4 h-4" /> خروج
-            </button>
-          </div>
         </div>
       </main>
 
