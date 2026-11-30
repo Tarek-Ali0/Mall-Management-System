@@ -125,13 +125,14 @@ export default function AccountsTab({
   );
 
   useEffect(() => {
+    if (!showExpenseModal) return;
     if (selectedTicket && isLinkedToOpenTicket) {
       const lockedDoc = `INV-${selectedTicket.id}`;
       setFormState((prev) =>
         prev.referenceDoc === lockedDoc ? prev : { ...prev, referenceDoc: lockedDoc }
       );
     }
-  }, [selectedTicket, isLinkedToOpenTicket]);
+  }, [showExpenseModal, selectedTicket, isLinkedToOpenTicket]);
 
   const totals = useMemo(() => {
     const totalIncome = (invoices || []).reduce(
