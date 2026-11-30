@@ -76,6 +76,7 @@ function getInvoiceBreakdown(inv) {
 export default function App() {
   const [mallInput, setMallInput] = useState("");
   const [activeMall, setActiveMall] = useState(null);
+  const [availableMalls, setAvailableMalls] = useState([]);
   const [mallError, setMallError] = useState("");
   const [checkingMall, setCheckingMall] = useState(false);
   const [roleChoice, setRoleChoice] = useState(null);
@@ -176,6 +177,7 @@ export default function App() {
   });
 
   const mallCode = activeMall?.mall_code || "";
+  const displayMallName = mallConfig?.mallName || activeMall?.mall_name || "";
   const withMall = useCallback((row) => ({ ...row, mall_code: mallCode }), [mallCode]);
   const byMall = useCallback((query) => query.eq("mall_code", mallCode), [mallCode]);
 
@@ -184,6 +186,19 @@ export default function App() {
     setMallError("");
     if (typeof window !== "undefined") {
       sessionStorage.setItem("mms_active_mall", JSON.stringify(mallObj));
+    }
+  }, []);
+
+  const loadAvailableMalls = useCallback(async () => {
+    if (!supabase) return;
+    const { data, error } = await supabase
+      .from("malls")
+      .select("mall_code, mall_name, is_active")
+      .order("mall_code", { ascending: true });
+
+    if (!error && Array.isArray(data)) {
+      const activeList = data.filter((m) => m.is_active !== false);
+      setAvailableMalls(activeList);
     }
   }, []);
 
@@ -220,6 +235,10 @@ export default function App() {
     },
     [mallInput, applyMall]
   );
+
+  useEffect(() => {
+    loadAvailableMalls();
+  }, [loadAvailableMalls]);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -296,13 +315,22 @@ export default function App() {
 
       setDbConnected(true);
 
+      const resolvedMallName = (sRes.data?.mall_name || "").trim() || activeMall.mall_name;
+      if (resolvedMallName && resolvedMallName !== activeMall.mall_name) {
+        const syncedMall = { ...activeMall, mall_name: resolvedMallName };
+        setActiveMall(syncedMall);
+        if (typeof window !== "undefined") {
+          sessionStorage.setItem("mms_active_mall", JSON.stringify(syncedMall));
+        }
+      }
+
       if (!sRes.error && Array.isArray(sRes.data?.floors)) {
         const normalizedFloors = sRes.data.floors.map((f, idx) => ({
           ...f,
           code: (f.code || `F${idx + 1}`).trim(),
         }));
         const loadedConfig = {
-          mallName: sRes.data.mall_name || activeMall.mall_name,
+          mallName: resolvedMallName,
           floors: normalizedFloors,
         };
         setMallConfig(loadedConfig);
@@ -315,8 +343,8 @@ export default function App() {
           }));
         }
       } else {
-        setMallConfig((prev) => ({ ...prev, mallName: activeMall.mall_name }));
-        setDraftConfig((prev) => ({ ...prev, mallName: activeMall.mall_name }));
+        setMallConfig((prev) => ({ ...prev, mallName: resolvedMallName }));
+        setDraftConfig((prev) => ({ ...prev, mallName: resolvedMallName }));
       }
 
       if (!usrRes.error && Array.isArray(usrRes.data) && usrRes.data.length > 0) {
@@ -444,6 +472,7 @@ export default function App() {
     if (typeof window !== "undefined") {
       sessionStorage.removeItem("mms_active_mall");
     }
+    loadAvailableMalls();
   };
 
   const handleAddExpense = async (expenseData) => {
@@ -591,28 +620,36 @@ export default function App() {
       name: f.name.trim() || `دور ${idx + 1}`,
       unitsCount: Math.max(0, Number(f.unitsCount) || 0),
     }));
+    const updatedMallName = draftConfig.mallName.trim() || activeMall.mall_name;
     const updatedConfig = {
-      mallName: draftConfig.mallName.trim() || activeMall.mall_name,
+      mallName: updatedMallName,
       floors: cleanedFloors,
     };
     setMallConfig(updatedConfig);
     setDraftConfig(updatedConfig);
+    applyMall({ ...activeMall, mall_name: updatedMallName });
 
     if (supabase) {
-      const { error } = await supabase.from("mall_settings").upsert(
-        {
-          mall_code: mallCode,
-          mall_name: updatedConfig.mallName,
-          floors: updatedConfig.floors,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "mall_code" }
-      );
+      const [{ error: settingsErr }, { error: mallErr }] = await Promise.all([
+        supabase.from("mall_settings").upsert(
+          {
+            mall_code: mallCode,
+            mall_name: updatedConfig.mallName,
+            floors: updatedConfig.floors,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: "mall_code" }
+        ),
+        supabase.from("malls").update({ mall_name: updatedConfig.mallName }).eq("mall_code", mallCode),
+      ]);
+
+      const errMsg = settingsErr?.message || mallErr?.message;
       setNoticeMessage(
-        error
-          ? `تم حفظ الإعدادات محلياً لكن فشل حفظها في قاعدة البيانات: ${error.message}`
-          : "تم حفظ إعدادات المول وأكواد وأسماء الأدوار بنجاح."
+        errMsg
+          ? `تم تحديث اسم المول محلياً لكن فشل حفظه بالكامل في قاعدة البيانات: ${errMsg}`
+          : "تم حفظ إعدادات المول وتحديث اسم المول وأكواد وأسماء الأدوار بنجاح."
       );
+      loadAvailableMalls();
     } else {
       setNoticeMessage("تم تحديث إعدادات المول وأكواد الأدوار.");
     }
@@ -1221,49 +1258,79 @@ export default function App() {
           <div className="flex flex-col items-center border-b border-slate-800 pb-4 gap-2 text-center">
             <BrandLogoBlock compact />
             {activeMall && (
-              <div className="inline-flex items-center gap-1.5 text-xs text-[#00D8F6] font-bold bg-[#070F1B] px-3 py-1 rounded-full border border-slate-800">
+              <div className="inline-flex items-center gap-2 text-xs text-[#00D8F6] font-bold bg-[#070F1B] px-3 py-1 rounded-full border border-slate-800">
                 <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>
-                  {activeMall.mall_name} ({activeMall.mall_code})
+                <span>{displayMallName}</span>
+                <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-[#00D8F6]/10 border border-[#00D8F6]/20">
+                  {activeMall.mall_code}
                 </span>
               </div>
             )}
           </div>
 
           {!activeMall && (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                verifyMall();
-              }}
-              className="space-y-4 text-xs"
-            >
-              <div>
-                <label className="block text-slate-300 mb-1.5 font-semibold">كود المول</label>
-                <input
-                  required
-                  type="text"
-                  value={mallInput}
-                  onChange={(e) => setMallInput(e.target.value)}
-                  className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-3 text-slate-100 uppercase text-center font-bold focus:outline-none focus:border-[#00D8F6]"
-                />
-              </div>
-              {mallError && (
-                <p className="text-rose-400 text-[11px] font-semibold text-center">{mallError}</p>
-              )}
-              <button
-                type="submit"
-                disabled={checkingMall}
-                className="w-full bg-gradient-to-r from-[#00D8F6] to-blue-600 text-slate-950 font-bold py-2.5 rounded-xl hover:brightness-110 transition"
+            <div className="space-y-4 text-xs">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  verifyMall();
+                }}
+                className="space-y-4"
               >
-                {checkingMall ? "جاري التحقق..." : "تأكيد المول"}
-              </button>
-            </form>
+                <div>
+                  <label className="block text-slate-300 mb-1.5 font-semibold">كود المول</label>
+                  <input
+                    required
+                    type="text"
+                    placeholder="مثال: MALL-01"
+                    value={mallInput}
+                    onChange={(e) => setMallInput(e.target.value)}
+                    className="w-full bg-[#070F1B] border border-slate-700 rounded-xl p-3 text-slate-100 uppercase text-center font-bold focus:outline-none focus:border-[#00D8F6]"
+                  />
+                </div>
+                {mallError && (
+                  <p className="text-rose-400 text-[11px] font-semibold text-center">{mallError}</p>
+                )}
+                <button
+                  type="submit"
+                  disabled={checkingMall}
+                  className="w-full bg-gradient-to-r from-[#00D8F6] to-blue-600 text-slate-950 font-bold py-2.5 rounded-xl hover:brightness-110 transition"
+                >
+                  {checkingMall ? "جاري التحقق..." : "تأكيد المول"}
+                </button>
+              </form>
+
+              {availableMalls.length > 0 && (
+                <div className="pt-3 border-t border-slate-800 space-y-2">
+                  <p className="text-[11px] text-slate-400 font-semibold">
+                    أكواد المولات المتاحة (اضغط للاختيار السريع):
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {availableMalls.map((m) => (
+                      <button
+                        key={m.mall_code}
+                        type="button"
+                        onClick={() => {
+                          setMallInput(m.mall_code);
+                          verifyMall(m.mall_code);
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-[#070F1B] hover:bg-[#00D8F6]/10 border border-slate-700 hover:border-[#00D8F6]/50 text-slate-200 flex items-center gap-1.5 transition"
+                      >
+                        <span className="font-mono font-bold text-[#00D8F6]">{m.mall_code}</span>
+                        <span className="text-[11px] text-slate-300">{m.mall_name}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
           )}
 
           {activeMall && !roleChoice && (
             <div className="space-y-3 text-xs">
-              <p className="text-slate-400 text-center font-semibold">اختر جهة الدخول:</p>
+              <p className="text-slate-400 text-center font-semibold">
+                اختر جهة الدخول (كود المول: <span className="font-mono text-[#00D8F6]">{activeMall.mall_code}</span>):
+              </p>
               <div className="grid grid-cols-2 gap-3">
                 <button
                   type="button"
@@ -1383,15 +1450,20 @@ export default function App() {
         <div>
           <div className="p-5 border-b border-slate-800/80 bg-gradient-to-r from-[#0B192C] to-[#1E3E62]/30">
             <BrandLogoBlock />
-            <div className="mt-4 pt-3 border-t border-slate-800/60 flex items-center justify-between text-xs text-slate-400">
-              <span className="flex items-center gap-1.5 text-slate-300 font-semibold">
-                <Building2 className="w-3.5 h-3.5 text-[#00D8F6]" />
-                {activeMall.mall_name}
+            <div className="mt-4 pt-3 border-t border-slate-800/60 flex items-center justify-between gap-2 text-xs text-slate-400">
+              <span className="flex items-center gap-1.5 text-slate-300 font-semibold truncate">
+                <Building2 className="w-3.5 h-3.5 text-[#00D8F6] shrink-0" />
+                <span className="truncate">{displayMallName}</span>
               </span>
-              <span
-                className={`w-2.5 h-2.5 rounded-full ${dbConnected ? "bg-emerald-400" : "bg-amber-400"}`}
-                title={dbConnected ? "متصل بقاعدة بيانات Supabase" : "وضع محلي"}
-              />
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[#070F1B] text-[#00D8F6] border border-slate-700/70">
+                  {mallCode}
+                </span>
+                <span
+                  className={`w-2.5 h-2.5 rounded-full ${dbConnected ? "bg-emerald-400" : "bg-amber-400"}`}
+                  title={dbConnected ? "متصل بقاعدة بيانات Supabase" : "وضع محلي"}
+                />
+              </div>
             </div>
           </div>
 
@@ -1563,10 +1635,14 @@ export default function App() {
             <div className="space-y-6">
               <div className="bg-gradient-to-r from-[#1E3E62] via-[#0B192C] to-[#070F1B] rounded-2xl p-6 border border-slate-700/60 shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div>
-                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#00D8F6] bg-[#00D8F6]/10 px-2.5 py-0.5 rounded-full border border-[#00D8F6]/20 mb-2">
-                    <Sparkles className="w-3 h-3" /> MMS • Mall Management System
-                  </span>
-                  <h2 className="text-2xl font-black text-white">لوحة تحكم {activeMall.mall_name}</h2>
+                  <div className="inline-flex items-center gap-2 text-[11px] font-semibold text-[#00D8F6] bg-[#00D8F6]/10 px-2.5 py-0.5 rounded-full border border-[#00D8F6]/20 mb-2">
+                    <Sparkles className="w-3 h-3" />
+                    <span>MMS • Mall Management System</span>
+                    <span className="font-mono text-[10px] px-1.5 py-0.2 rounded bg-[#070F1B]/80 border border-[#00D8F6]/30">
+                      كود: {mallCode}
+                    </span>
+                  </div>
+                  <h2 className="text-2xl font-black text-white">لوحة تحكم {displayMallName}</h2>
                   <p className="text-slate-300 text-xs mt-1">
                     متابعة لحظية للوحدات والتحصيل والصيانة عبر نظام MMS.
                   </p>
@@ -2213,7 +2289,7 @@ export default function App() {
                     <h3 className="text-lg font-black text-[#0B192C]">
                       {info.remaining === 0 && info.total > 0 ? "إيصال سداد" : "بيان مطالبة"}
                     </h3>
-                    <p className="text-slate-500">{activeMall.mall_name}</p>
+                    <p className="text-slate-500">{displayMallName}</p>
                   </div>
                   <span className="font-mono font-bold">{selectedInvoice.id}</span>
                 </div>
